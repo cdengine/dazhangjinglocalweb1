@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>书签去重/删除 + 高亮删除同步回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull */
+
+  /* 禁用 sync + 清书签,避免测试数据污染服务器 */
+  win.eval(`
+    App.settings.sync = false; Store.setSettings(App.settings);
+    Object.keys(localStorage).forEach(k => {
+      if (k.indexOf("cbeta.bms.") === 0 || k.indexOf("cbeta.syncts.bms.") === 0) localStorage.removeItem(k);
+    });
+    localStorage.removeItem("cbeta.hls");
+  `);
+
+  /* ── 1. 书签去重:addBookmark 同位置不新增 ── */
+  const r1 = win.eval("Store.addBookmark('T0262',{j:1,ratio:0.5,title:'A',date:100})");
+  const r2 = win.eval("Store.addBookmark('T0262',{j:1,ratio:0.505,title:'B',date:200})");
+  const n1 = win.eval("Store.getBookmarks('T0262').length");
+  log("同位置再添加返回 dup: " + r2, r1 === "added" && r2 === "dup");
+  log("去重后条数 = 1: " + n1, n1 === 1);
+  const title1 = win.eval("Store.getBookmarks('T0262')[0].title");
+  log("重复时更新为最新 title: " + title1, title1 === "B");
+  win.eval("Store.addBookmark('T0262',{j:2,ratio:0.1,title:'C',date:300})");
+
+  /* ── 2. 自愈去重:已有重复数据读取时合并 ── */
+  win.eval("localStorage.setItem('cbeta.bms.T0262', JSON.stringify([{j:1,ratio:0.5,title:'X',date:100},{j:1,ratio:0.5,title:'Y',date:200},{j:2,ratio:0.1,title:'Z',date:300}]))");
+  const n2 = win.eval("Store.getBookmarks('T0262').length");
+  const t2 = win.eval("Store.getBookmarks('T0262').map(x=>x.title).join(',')");
+  log("注入重复后自愈去重 = 2 条: [" + t2 + "]", n2 === 2 && t2 === "Y,Z");
+
+  /* ── 3. 首页书签 tab 删除按钮 ── */
+  doc.querySelector("#home-tabs .tab[data-tab='bm']").click();
+  await sleep(500);
+  doc.querySelector(".bm-group-head").click();
+  await sleep(300);
+  let dels = doc.querySelectorAll(".bm-group .bm-gitem .bm-del").length;
+  log("首页书签每条有删除按钮: " + dels, dels === 2);
+  doc.querySelector(".bm-group .bm-gitem .bm-del").click();
+  await sleep(600);
+  const remain = win.eval("Store.getBookmarks('T0262').length");
+  log("点击删除后剩 1 条: " + remain, remain === 1);
+  doc.querySelector("#home-tabs .tab[data-tab='all']").click();
+
+  /* ── 4. 高亮删除同步移除当前页 mark ── */
+  win.location.hash = "#/read/T0262";
+  await sleep(4000);
+  const hl = win.eval(`(function(){
+    App.settings.han = "繁";   /* 繁体正文,高亮文本直接匹配 */
+    var inner = document.querySelector(".r-content-inner");
+    var map = buildTextMap(inner);
+    var full = map.map(m => m.node.data).join("");
+    var text = full.slice(0, 30);
+    return { text: text };
+  })()`);
+  win.eval(`Store.addHighlight({uid:"hl-test-1", book:"T0262", j:Reader.cur, s:0, e:${hl.text.length}, text:${JSON.stringify(hl.text)}, date:Date.now()})`);
+  win.eval("Reader.renderJuan(Reader.cur)");   /* 重渲染触发 applyHighlights */
+  await sleep(2000);
+  const mk1 = win.eval("document.querySelectorAll('.r-content mark[data-uid=\"hl-test-1\"]').length");
+  log("高亮 mark 已渲染: " + mk1, mk1 >= 1);
+
+  /* ── 4b. 右键拦截:mark 上右键 → 阻止浏览器菜单并弹删除 popover ── */
+  const markEl = win.eval("document.querySelector('.r-content mark[data-uid=\"hl-test-1\"]')");
+  const cm1 = new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  markEl.dispatchEvent(cm1);
+  await sleep(300);
+  const popShown = !doc.getElementById("hl-popover").hidden;
+  const delShown = !doc.getElementById("hl-del").hidden;
+  log("mark 右键阻止默认 + 弹删除: 阻止=" + cm1.defaultPrevented + " pop=" + popShown + " del=" + delShown,
+    cm1.defaultPrevented && popShown && delShown);
+  /* 无选区普通文本右键 → 不阻止(浏览器菜单正常) */
+  win.getSelection().removeAllRanges();
+  const txt = win.eval("document.querySelector('.r-content-inner').firstChild");
+  const cm2 = new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  txt.dispatchEvent(cm2);
+  log("普通文本右键不阻止默认: " + !cm2.defaultPrevented, !cm2.defaultPrevented);
+
+  doc.getElementById("r-hls").click();          /* 打开本书高亮抽屉 */
+  await sleep(400);
+  doc.querySelector(".hl-item .bm-del").click(); /* 点删除 */
+  await sleep(500);
+  const mk2 = win.eval("document.querySelectorAll('.r-content mark[data-uid=\"hl-test-1\"]').length");
+  const left = win.eval("Store.highlightsOfBook('T0262').length");
+  log("删除后当前页 mark 已移除: " + mk2 + ", 存储剩 " + left, mk2 === 0 && left === 0);
+
+  /* 清理 */
+  win.localStorage.removeItem("cbeta.bms.T0262");
+  win.eval("App.settings.sync = true");
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

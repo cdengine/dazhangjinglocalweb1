@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>生僻字注音(阿㝹楼駄) + 词典去拼音回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:500px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+
+  await win.eval("ensurePinyin()");
+  await sleep(300);
+
+  /* ── 1. 生僻字「㝹/駄」注音(阿那律 Aniruddha 音译) ── */
+  const cases = [
+    ["阿㝹樓駄", ["ā","nóu","lóu","tuó"]],
+    ["阿㝹楼駄", ["ā","nóu","lóu","tuó"]],
+    ["阿㝹楼驮", ["ā","nóu","lóu","tuó"]],
+  ];
+  let allPinyinOk = true;
+  for (const [text, expect] of cases) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    win.eval("annotate")(div, "all");
+    const got = Array.from(div.querySelectorAll("ruby rt")).map(r => r.textContent);
+    const ok = got.length === expect.length && got.every((p, i) => p === expect[i]);
+    if (!ok) allPinyinOk = false;
+    log((ok ? "✓ " : "✗ ") + text + "  →  [" + got.join(" ") + "]"
+      + (ok ? "" : "  (期望 [" + expect.join(" ") + "])"), ok);
+  }
+  log("生僻字注音全部正确", allPinyinOk);
+
+  /* ── 1b. 佛经用字读音表兜底:异体/俗字注音(Unihan+gaiji+语境表) ── */
+  const rareCases = [
+    ["無㝵光明", ["wú","ài","guāng","míng"]],      // 㝵=碍(Unihan误标dé,语境表覆盖)
+    ["無念䓁者", ["wú","niàn","děng","zhě"]],      // 䓁=等
+    ["仰之㫆高", ["yǎng","zhī","mí","gāo"]],       // 㫆=弥
+    ["上﨟十人", ["shàng","là","shí","rén"]],      // 﨟=臘
+    ["重㘽竹", ["zhòng","zāi","zhú"]],             // 㘽=栽
+    ["䘖涕奉表", ["xián","tì","fèng","biǎo"]],     // 䘖=銜
+    ["蔬䔩之具", ["shū","sù","zhī","jù"]],         // 䔩=蔌
+    ["諸㕝法", ["zhū","shì","fǎ"]],                // 㕝=事
+    ["欲㕓戒", ["yù","chán","jiè"]],               // 㕓=廛
+    ["息絕㪅蘇", ["xī","jué","gèng","sū"]],        // 㪅=更(Unihan kMandarin)
+    ["㝵自縱恣", ["ài","zì","zòng","zì"]],         // 㝵 再次确认
+  ];
+  let allRareOk = true;
+  for (const [text, expect] of rareCases) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    win.eval("annotate")(div, "all");
+    const got = Array.from(div.querySelectorAll("ruby rt")).map(r => r.textContent);
+    const ok = got.length === expect.length && got.every((p, i) => p === expect[i]);
+    if (!ok) allRareOk = false;
+    log((ok ? "✓ " : "✗ ") + "读音表 " + text + "  →  [" + got.join(" ") + "]"
+      + (ok ? "" : "  (期望 [" + expect.join(" ") + "])"), ok);
+  }
+  log("佛经用字读音表兜底注音正确", allRareOk);
+
+  /* ── 1c. 读音表加载:window.CBETA_RARE_PINYIN 存在且含关键条目 ── */
+  const tbl = await win.eval("loadRarePinyin()").then(() => win.eval("window.CBETA_RARE_PINYIN || {}"));
+  const need = { "㝵": "ài", "䓁": "děng", "㫆": "mí", "﨟": "là", "䟽": "shū", "駄": "tuó" };
+  let tblOk = !!tbl && Object.keys(need).every(k => tbl[k] === need[k]);
+  log("读音表加载含关键条目(" + (tbl ? Object.keys(tbl).length : 0) + "字)",
+    tblOk && (tbl ? Object.keys(tbl).length > 1000 : false));
+  log("读音表条目校验: " + Object.keys(need).map(k => k + "=" + (tbl ? tbl[k] : "?")).join(" "),
+    tblOk);
+
+  /* ── 2. 词典查询缺省剥离拼音(Dict.norm) ── */
+  const normCases = [
+    ["阿ā㝹㝹楼lóu駄", "阿㝹㝹楼駄"],
+    ["般若bōrě波羅蜜", "般若波羅蜜"],
+    ["舍衛guó國", "舍衛國"],
+    ["觀世shì音", "觀世音"],
+    ["如是我wǒ聞", "如是我聞"],
+  ];
+  let allNormOk = true;
+  for (const [inp, expect] of normCases) {
+    const got = win.eval("Dict.norm") ? win.eval("Dict.norm(" + JSON.stringify(inp) + ")") : null;
+    const ok = got === expect;
+    if (!ok) allNormOk = false;
+    log((ok ? "✓ " : "✗ ") + "Dict.norm(" + inp + ") → [" + got + "]", ok);
+  }
+  log("词典查询剥离拼音", allNormOk);
+
+  /* ── 3. 注音正文 buildTextMap 纯文本不含拼音;selOffsets 选区文本不含拼音 ── */
+  const pure = win.eval(`(function(){
+    const root = document.createElement("div");
+    root.textContent = "如是我聞一時佛在舍衛國";
+    annotate(root, "all");
+    const map = buildTextMap(root);
+    const full = map.map(m => m.node.data).join("");
+    /* 全选 → selOffsets 文本 */
+    const range = document.createRange();
+    const nodes = map.map(m => m.node);
+    range.setStart(nodes[0], 0);
+    range.setEnd(nodes[nodes.length - 1], nodes[nodes.length - 1].data.length);
+    const info = selOffsets(root, range);
+    root.remove();
+    return { full: full, sel: info ? info.text : null };
+  })()`);
+  log("注音正文纯文本: [" + pure.full + "]", pure.full === "如是我聞一時佛在舍衛國");
+  log("selOffsets 选区文本: [" + pure.sel + "]",
+    pure.sel === "如是我聞一時佛在舍衛國" && pure.sel.indexOf("guó") === -1);
+
+  /* ── 4. 实际查词:含拼音文本经 Dict 去拼音后能命中(词典数据须已加载) ── */
+  try {
+    await win.eval("Dict.ensure()");
+    const res = await win.eval("Dict.search('般若bōrě波羅蜜')");
+    const hit = res.some(r => r.type === "exact" || r.type === "best");
+    log("Dict.search 去拼音后命中 般若波羅蜜: [" + res.map(r => r.entry.n).join(" | ") + "]", hit);
+  } catch (e) {
+    log("Dict.search 失败: " + e.message, false);
+  }
+
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+}
+main();
+</script>
+</body>
+</html>

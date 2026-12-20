@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Android 补丁冒烟测试</title>
+</head>
+<body>
+<pre id="out">运行中…</pre>
+<script src="../js/sync.js"></script>
+<script src="../js/storage.js"></script>
+<script src="../js/android_patch.js"></script>
+<script>
+  const out = document.getElementById("out");
+  const lines = [];
+  const check = (name, cond, detail) =>
+    lines.push((cond ? "PASS " : "FAIL ") + name + (detail ? "  " + detail : ""));
+  const flush = () => { out.textContent = lines.join("\n"); };
+
+  try {
+    // ── 同步断言(立即写结果) ──
+    check("android_patch.js 加载", typeof window.appBack === "function");
+    const s = Store.getSettings();
+    check("默认 sync=false", s.sync === false, "sync=" + s.sync);
+    localStorage.removeItem("cbeta.syncUrl");
+    check("未配置 Sync.URL=空", Sync.URL === "", "URL=" + JSON.stringify(Sync.URL));
+    localStorage.setItem("cbeta.syncUrl", "http://192.168.1.5:8000/api/sync");
+    check("配置后 Sync.URL 生效", Sync.URL === "http://192.168.1.5:8000/api/sync", "URL=" + Sync.URL);
+    localStorage.removeItem("cbeta.syncUrl");
+    flush();   // 同步部分已展示
+
+    // ── 返回栈(同步确定性:初始首页态,单条目) ──
+    // 初始态:historyStack=[""] 且 location.hash=""(无 hash)→ 已在首页
+    // appBack 应返回 false(不退出),并调用 AndroidBridge.exit(由原生决定是否真退出)
+    let exitCalled = false;
+    window.AndroidBridge = { exit: () => { exitCalled = true; } };
+    const handled = window.appBack();
+    check("appBack 返回布尔", typeof handled === "boolean", "handled=" + handled);
+    check("首页态返回 false", handled === false, "handled=" + handled);
+    check("首页态调用 AndroidBridge.exit", exitCalled === true, "exitCalled=" + exitCalled);
+
+    flush();
+    document.body.setAttribute("data-done", "1");
+  } catch (e) {
+    lines.push("EXCEPTION " + (e && e.stack ? e.stack : e));
+    flush();
+    document.body.setAttribute("data-done", "1");
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>自定义颜色功能回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:420px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  for (let i = 0; i < 100 && !(ifr.contentWindow && (() => { try { return ifr.contentWindow.eval("typeof App === 'object'"); } catch (e) { return false; } })()); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+
+  /* 备份初始 settings,测试结束恢复(避免污染服务器同步) */
+  const origSettings = win.eval("JSON.stringify(Store.getSettings())");
+  const origTheme = win.eval("App.settings.theme");
+  const resetSettings = () => win.eval("(function(){ const s=JSON.parse(" + JSON.stringify(origSettings) + "); localStorage.setItem('cbeta.settings', JSON.stringify(s)); App.settings=s; App.applySettings(); })()");
+
+  const root = doc.documentElement;
+  const getVar = k => win.getComputedStyle(root).getPropertyValue(k).trim();
+
+  /* 1. 打开设置面板,切到自定义主题 */
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector("#set-theme button[data-v='custom']").click();
+  await sleep(500);
+
+  /* 2. 首次切换:customColors 应已初始化,5 色选择器有值(非 #000000) */
+  const cc = win.eval("App.settings.customColors");
+  log("首次切换 customColors 已初始化: " + JSON.stringify(cc && {accent:cc.accent, bg:cc.bg, text:cc.text}),
+    cc && cc.accent === "#8a5a2b" && cc.bg === "#f3ead8" && cc.text === "#3b2f23");
+  const inpBg = doc.getElementById("set-bg");
+  log("背景选择器值 = " + inpBg.value + " (非黑)", /^#[0-9a-f]{6}$/i.test(inpBg.value) && inpBg.value !== "#000000");
+  const bgVar = getVar("--bg");
+  log("--bg 已应用 = " + bgVar, bgVar === "#f3ead8");
+
+  /* 3. verse 兜底:custom 下 --verse 有定义 */
+  const verseVar = getVar("--verse");
+  log("custom 下 --verse = " + verseVar + " (非空)", !!verseVar);
+
+  /* 4. 修改背景色 → 变量即时更新 */
+  inpBg.value = "#102030";
+  inpBg.dispatchEvent(new Event("input", { bubbles: true }));
+  await sleep(200);
+  log("改背景色后 --bg = " + getVar("--bg"), getVar("--bg") === "#102030");
+  const bgSoftVar = getVar("--bg-soft");
+  log("衍生色 --bg-soft 已计算 = " + bgSoftVar, /^(#[0-9a-f]{6}|rgb\(\d+,\s*\d+,\s*\d+\))$/i.test(bgSoftVar));
+
+  /* 5. 刷新后持久化:custom 主题 + 新背景色保留 */
+  win.eval("Store.setSettings(App.settings)");   /* change 事件未触发,手动存档 */
+  const snap1 = win.eval("JSON.stringify(Store.getSettings())");
+  ifr.src = ifr.src;
+  await sleep(3500);
+  const win2 = ifr.contentWindow, doc2 = ifr.contentDocument;
+  for (let i = 0; i < 60 && !(doc2.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(600);
+  const root2 = doc2.documentElement;
+  const bgVar2 = win2.getComputedStyle(root2).getPropertyValue("--bg").trim();
+  const theme2 = win2.eval("App.settings.theme");
+  const cc2 = win2.eval("App.settings.customColors");
+  log("刷新后主题 = " + theme2 + ", --bg = " + bgVar2 + ", customColors.bg = " + (cc2 && cc2.bg),
+    theme2 === "custom" && bgVar2 === "#102030" && cc2 && cc2.bg === "#102030");
+
+  /* 5b. 重设默认:改色后点「重设默认」回到 sepia 配色 */
+  doc2.getElementById("r-settings").click();
+  await sleep(300);
+  const inpBg2 = doc2.getElementById("set-bg");
+  inpBg2.value = "#ff00ff";
+  inpBg2.dispatchEvent(new Event("input", { bubbles: true }));
+  await sleep(200);
+  doc2.getElementById("reset-colors").click();
+  await sleep(400);
+  const ccAfterReset = win2.eval("App.settings.customColors");
+  log("重设默认后 bg = " + (ccAfterReset && ccAfterReset.bg) + ", --bg = " +
+    win2.getComputedStyle(root2).getPropertyValue("--bg").trim(),
+    ccAfterReset && ccAfterReset.bg === "#f3ead8" &&
+    win2.getComputedStyle(root2).getPropertyValue("--bg").trim() === "#f3ead8");
+
+  /* 6. 切回 sepia → 自定义变量被清除 */
+  doc2.getElementById("r-settings").click();
+  await sleep(300);
+  doc2.querySelector("#set-theme button[data-v='sepia']").click();
+  await sleep(500);
+  log("切回 sepia 后 --bg = " + win2.getComputedStyle(root2).getPropertyValue("--bg").trim(),
+    win2.getComputedStyle(root2).getPropertyValue("--bg").trim() === "#f3ead8");
+
+  /* 7. 恢复初始 settings(含原始主题),避免污染服务器 */
+  resetSettings();
+  await sleep(2000);   /* 等去抖推送完成,服务器保持原值 */
+  const restored = win.eval("App.settings.theme");
+  log("已恢复初始主题 = " + restored, restored === origTheme);
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main().catch(e => {
+  out.push("[FAIL] main 异常: " + (e && e.message || e));
+  document.getElementById("results").textContent = out.join("\n");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>书签排序 + 卷跳转居中回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull 完成,避免服务器书签覆盖测试数据 */
+
+  /* ── 书签排序:禁用 sync 后清掉拉取来的书签,写入干净测试数据(不碰服务器) ── */
+  win.eval(`
+    App.settings.sync = false; Store.setSettings(App.settings);
+    Object.keys(localStorage).forEach(k => {
+      if (k.indexOf("cbeta.bms.") === 0 || k.indexOf("cbeta.syncts.bms.") === 0) localStorage.removeItem(k);
+    });
+  `);
+  const bms = [
+    { j: 2, ratio: 0.5, title: "卷2中部", date: 1 },
+    { j: 1, ratio: 0.9, title: "卷1尾部", date: 2 },
+    { j: 1, ratio: 0.1, title: "卷1前部", date: 3 },
+    { j: 3, ratio: 0.0, title: "卷3开头", date: 4 },
+  ];
+  win.localStorage.setItem("cbeta.bms.T0262", JSON.stringify(bms));
+
+  doc.querySelector("#home-tabs .tab[data-tab='bm']").click();
+  await sleep(600);
+  doc.querySelector(".bm-group-head").click();   /* 展开分组 */
+  await sleep(300);
+  const titles = Array.from(doc.querySelectorAll(".bm-gitem b")).map(b => b.textContent);
+  const expect = ["卷1前部", "卷1尾部", "卷2中部", "卷3开头"];
+  log("书签按位置排序: [" + titles.join(" → ") + "]", JSON.stringify(titles) === JSON.stringify(expect));
+
+  /* ── 卷跳转控件居中:整组(上一卷/第N卷/下一卷)作为紧凑组居中 ── */
+  doc.querySelector("#home-tabs .tab[data-tab='all']").click();
+  win.location.hash = "#/read/T0262";
+  await sleep(4000);   /* 等 EPUB 解包渲染 */
+  const navMain = doc.querySelector(".r-nav-main");
+  const fold = doc.getElementById("r-fold");
+  if (navMain && fold) {
+    const rBottom = doc.querySelector(".r-bottom-inner").getBoundingClientRect();
+    const rbCenter = rBottom.left + rBottom.width / 2;
+    const nm = navMain.getBoundingClientRect();
+    const navCenter = nm.left + nm.width / 2;
+    const prev = doc.getElementById("r-prev").getBoundingClientRect();
+    const next = doc.getElementById("r-next").getBoundingClientRect();
+    const leftGap = prev.left - rBottom.left;      /* 整组左边到底栏左边的留白 */
+    const rightGap = rBottom.right - next.right;   /* 整组右边到底栏右边的留白 */
+    log("整组中心 x=" + Math.round(navCenter) + " 底栏中心 " + Math.round(rbCenter) +
+      " | 左留白 " + Math.round(leftGap) + " 右留白 " + Math.round(rightGap),
+      Math.abs(navCenter - rbCenter) <= 5 && Math.abs(leftGap - rightGap) <= 5);
+    const fr = fold.getBoundingClientRect();
+    const foldInTail = fr.right >= rBottom.right - 8 && fr.left > next.right;
+    log("收起按钮在行尾 x=" + Math.round(fr.left) + " (next 右 " + Math.round(next.right) + ")", foldInTail);
+  } else {
+    log("未找到卷跳转控件", false);
+  }
+
+  /* ── 清理测试书签 ── */
+  win.localStorage.removeItem("cbeta.bms.T0262");
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

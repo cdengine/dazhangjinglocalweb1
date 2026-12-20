@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>首页词典按钮回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+/* 首页顶栏「词典」按钮:不进阅读页即可查《佛學大辭典》。
+   纯前端测试:不写任何同步键(Dict 只读;搜索框只赋值不派发事件),不碰服务器。 */
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + (a.map(x => (x && x.message) || x).join(" "))); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2000);   /* 等首轮 Sync.pull 完成,避免服务器数据覆盖测试状态 */
+
+  /* 禁用 sync(仅内存):本测试全程不写同步键,双保险 */
+  win.eval(`App.settings.sync = false;`);
+  const histBefore = win.eval("JSON.stringify(Store.getHistory())");
+
+  const panel = doc.getElementById("dict-panel");
+  const dInput = doc.getElementById("dict-input");
+  const dList = doc.getElementById("dict-list");
+  const btnDict = doc.getElementById("btn-dict");
+  const btnSet = doc.getElementById("btn-settings");
+
+  /* ── 1. 首页顶栏词典按钮:存在、可见、与设置按钮同组 ── */
+  log("首页顶栏存在词典按钮", !!btnDict);
+  log("词典按钮在首页顶栏工具组内且可见",
+    btnDict && !!btnDict.closest(".topbar-tools") && !!btnDict.closest("#topbar") && btnDict.offsetWidth > 0);
+  log("词典与设置按钮同组(相邻)", btnDict && btnSet && btnDict.parentElement === btnSet.parentElement);
+  log("按钮文案=词典", btnDict && btnDict.textContent.trim() === "词典");
+
+  /* ── 2. 点击打开面板(搜索框为空 → 输入框为空 + 提示语) ── */
+  log("初始面板隐藏", panel.hidden);
+  btnDict.click();
+  await sleep(400);
+  log("点击后面板打开且输入框聚焦", !panel.hidden && doc.activeElement === dInput);
+  log("搜索框为空时词典输入框为空", dInput.value === "");
+  log("空面板显示提示语", dList.textContent.indexOf("输入词语以查词") >= 0);
+  /* 面板是 fixed 遮罩,z-index 必须高于 sticky 首页顶栏 */
+  const zPanel = parseInt(win.getComputedStyle(panel).zIndex, 10);
+  const zTop = parseInt(win.getComputedStyle(doc.getElementById("topbar")).zIndex, 10);
+  log("面板层级(" + zPanel + ")高于首页顶栏(" + zTop + ")", zPanel > zTop);
+
+  /* ── 3. 面板内搜索(首次懒加载词典数据) ── */
+  dInput.value = "般若";
+  dInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+  await sleep(4000);   /* 词典数据懒加载(dict_dfb.json.gz) */
+  log("查询'般若'出主释义(含'智慧')", dList.textContent.indexOf("智慧") >= 0);
+  const mainName = dList.querySelector(".dict-name");
+  log("主条目名含'般若'", mainName && mainName.textContent.indexOf("般若") >= 0);
+  const rels = dList.querySelectorAll(".dict-rel");
+  log("含相关词条列表(" + rels.length + " 条)", rels.length > 0);
+
+  /* 点相关词条 → 面板切换为该词条(默认繁体:显示名=存储名) */
+  if (rels.length) {
+    const rel0 = rels[0];
+    const relNameRaw = rel0.textContent.split("【")[0].trim();
+    rel0.click();
+    await sleep(800);
+    log("点相关词条: 查询切换为「" + dInput.value + "」", dInput.value === relNameRaw);
+    log("点相关词条: 面板渲染新主条目",
+      dList.querySelector(".dict-name") &&
+      dList.querySelector(".dict-name").textContent.indexOf(dInput.value.slice(0, 2)) >= 0);
+  }
+
+  /* ── 4. 关闭:✕ 按钮 / 点击遮罩 ── */
+  doc.getElementById("dict-close").click();
+  await sleep(200);
+  log("✕ 关闭面板", panel.hidden);
+  btnDict.click();
+  await sleep(300);
+  panel.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));   /* 点遮罩(panel 本身) */
+  await sleep(200);
+  log("点击遮罩关闭面板", panel.hidden);
+
+  /* ── 5. 搜索框预填:搜索框有字 → 词典按钮以其为查询词 ── */
+  const sInput = doc.getElementById("search-input");
+  sInput.value = "菩提";      /* 直接赋值,不派发 input 事件 → 不触发搜索/不写历史 */
+  btnDict.click();
+  await sleep(300);
+  log("搜索框有'菩提': 词典输入框预填", dInput.value === "菩提");
+  await sleep(1000);
+  log("预填词出释义(含'覺')", dList.textContent.indexOf("覺") >= 0 || dList.textContent.indexOf("悟") >= 0);
+  doc.getElementById("dict-close").click();
+  await sleep(200);
+  log("关闭后搜索框内容保留", sInput.value === "菩提");
+  sInput.value = "";          /* 恢复(不派发事件,不写历史) */
+
+  /* ── 6. 窄屏 375px:按钮可见且顶栏不溢出 ── */
+  const oldW = ifr.style.width;
+  ifr.style.width = "375px";
+  await sleep(400);
+  log("375px 窄屏: 词典按钮可见", btnDict.offsetWidth > 0);
+  log("375px 窄屏: 顶栏右缘不溢出(设置按钮 " +
+    Math.round(btnSet.getBoundingClientRect().right) + "px)",
+    btnSet.getBoundingClientRect().right <= 377);
+  ifr.style.width = oldW;
+  await sleep(300);
+
+  /* ── 7. 无副作用:未写搜索历史/设置 ── */
+  log("搜索历史未变化(不写同步键)", win.eval("JSON.stringify(Store.getHistory())") === histBefore);
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>字体环境探测(按运行环境显隐字体选项)回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + (a.map(x => (x && x.message) || x).join(" "))); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2000);   /* 等首轮 Sync.pull 完成,避免服务器数据覆盖测试状态 */
+
+  /* 禁用 sync:本测试写 settings,不碰服务器 */
+  win.eval(`App.settings.sync = false; Store.setSettings(App.settings);`);
+
+  /* ── 1. 探测模块:结果结构合法 ── */
+  const res = win.eval("FontSupport.result");
+  log("探测已执行且含 4 种字体", !!res && ["serif", "sans", "kai", "fang"].every(k => k in res));
+  log("serif/sans 恒可用(generic 兜底)", res.serif === true && res.sans === true);
+  log("kai/fang 探测结果为布尔(本机 kai=" + res.kai + ", fang=" + res.fang + ")",
+    typeof res.kai === "boolean" && typeof res.fang === "boolean");
+
+  /* ── 2. 设置面板按钮显隐与探测结果一致(本机真实状态) ── */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  const btn = v => doc.querySelector('#set-font button[data-v="' + v + '"]');
+  log("按钮显隐与探测一致",
+    ["serif", "sans", "kai", "fang"].every(k => (btn(k).offsetWidth > 0) === (res[k] !== false)));
+
+  /* ── 3. 模拟 Android(仅 serif/sans):隐藏楷体/仿宋 + 提示更新 ── */
+  const saved = JSON.parse(JSON.stringify(res));
+  win.eval(`FontSupport.result = {serif:true, sans:true, kai:false, fang:false}; App.applyFontVisibility(); App.renderSettings();`);
+  await sleep(200);
+  log("模拟 Android:楷体隐藏", btn("kai").offsetWidth === 0);
+  log("模拟 Android:仿宋隐藏", btn("fang").offsetWidth === 0);
+  log("模拟 Android:宋体/黑体仍显示", btn("serif").offsetWidth > 0 && btn("sans").offsetWidth > 0);
+  const hint = doc.getElementById("font-hint").textContent;
+  log("提示列出不可用字体 (" + hint + ")", hint.indexOf("楷体") >= 0 && hint.indexOf("仿宋") >= 0);
+
+  /* ── 4. 不支持的已存字体:生效值回退宋体,存储值不改(同步回桌面端可恢复) ── */
+  await win.eval(`App.settings.font = "kai"; Store.setSettings(App.settings); App.applySettings(); App.renderSettings();`);
+  await sleep(200);
+  log("存 kai 而本机不支持: data-font 回退 serif", doc.documentElement.dataset.font === "serif");
+  log("设置面板回显选中宋体", btn("serif").classList.contains("on"));
+  log("存储值仍为 kai(不改写)", win.eval("Store").getSettings().font === "kai");
+
+  /* 用户点可见的黑体:正常切换 */
+  btn("sans").click();
+  await sleep(300);
+  log("点击黑体: data-font=sans 且持久化",
+    doc.documentElement.dataset.font === "sans" && win.eval("Store").getSettings().font === "sans");
+
+  /* ── 5. 恢复全支持:全部重新显示、提示复原、原 kai 选择在桌面端恢复 ── */
+  await win.eval(`FontSupport.result = ${JSON.stringify(saved)}; App.applySettings(); App.renderSettings();`);
+  await sleep(200);
+  log("恢复后 4 按钮全显示",
+    ["serif", "sans", "kai", "fang"].every(k => btn(k).offsetWidth > 0));
+  log("提示复原", doc.getElementById("font-hint").textContent.indexOf("楷体") < 0);
+  /* 存 kai 且(本机)支持 → 生效 kai;若本机本就不支持 kai 则跳过该断言语境 */
+  if (saved.kai) {
+    await win.eval(`App.settings.font = "kai"; App.applySettings();`);
+    await sleep(200);
+    log("支持楷体时 kai 正常生效", doc.documentElement.dataset.font === "kai");
+  }
+
+  /* 恢复默认:宋体 */
+  await win.eval(`App.settings.font = "serif"; App.applySettings(); App.renderSettings();`);
+  await sleep(200);
+
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

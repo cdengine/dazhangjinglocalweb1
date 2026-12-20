@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head><meta charset="utf-8"><title>pinyin-pro 行为探测</title></head>
+<body>
+<pre id="out">…</pre>
+<script src="../js/vendor/pinyin-pro.js"></script>
+<script>
+const out = [];
+// 方案验证:customPinyin 单字注册后,pinyin() 对生僻字是否返回正确读音
+try {
+  pinyinPro.customPinyin({ "㝹": "nóu", "䨲": "nóu", "駄": "tuó" });
+  const t1 = pinyinPro.pinyin("阿㝹楼駄", { toneType: "symbol" });
+  out.push("customPinyin 注册后 '阿㝹楼駄' → " + JSON.stringify(t1));
+  const arr = pinyinPro.pinyin("阿㝹楼駄", { toneType: "symbol", type: "array" });
+  out.push("array: " + JSON.stringify(arr));
+} catch (e) { out.push("ERR: " + e.message); }
+// 整词注册 vs 单字注册优先级:同时注册了词,单字仍应生效
+try {
+  pinyinPro.customPinyin({ "阿㝹楼駄": "ā nóu lóu tuó" });
+  out.push("加整词后 → " + JSON.stringify(pinyinPro.pinyin("阿㝹楼駄", { toneType: "symbol", type: "array" })));
+  out.push("单独㝹 → " + JSON.stringify(pinyinPro.pinyin("㝹", { toneType: "symbol" })));
+} catch (e) { out.push("ERR2: " + e.message); }
+document.getElementById("out").textContent = out.join("\n");
+</script>
+</body>
+</html>

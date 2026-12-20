@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>收藏修复验证:远端空收藏不再冲掉本机收藏</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:500px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  /* 服务器侧合并验证(serve.py):POST 两组不同收藏 → 应为并集 */
+  await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favs: { t: Date.now() - 5000, v: { T0001: 100, T0002: 200 } } }) });
+  await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favs: { t: Date.now() - 1000, v: { T0002: 300, T0003: 400 } } }) });
+  const srv1 = await (await fetch("/api/sync")).json();
+  const fv = srv1.favs && srv1.favs.v || {};
+  log("服务器并集: " + JSON.stringify(fv), fv.T0001 && fv.T0002 === 300 && fv.T0003);
+
+  /* 客户端拉取合并验证:远端更空/更新的收藏不得冲掉本机收藏 */
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+
+  /* 制造场景:服务器 favs 只剩 T0001(时间较新),本机收藏 T0005(较旧) */
+  await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favs: { t: Date.now() + 2000, v: { T0001: 999 } } }) });
+  localStorage.setItem("cbeta.favs", JSON.stringify({ T0005: 1 }));
+  localStorage.setItem("cbeta.syncts", JSON.stringify({ favs: 0 }));   /* 让 pull 一定触发 */
+
+  ifr.src = ifr.src;
+  await sleep(3500);
+  const win2 = ifr.contentWindow, doc2 = ifr.contentDocument;
+  const errs2 = [];
+  win2.addEventListener("error", e => errs2.push("onerror: " + e.message));
+  const origErr2 = win2.console.error;
+  win2.console.error = (...a) => { errs2.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr2.apply(win2.console, a); };
+  for (let i = 0; i < 60; i++) { if (doc2.querySelectorAll(".book-item").length > 0) break; await sleep(250); }
+  await sleep(1200);   /* 等 pull + 可能的回推 */
+
+  const iStore2 = win2.eval("Store");
+  const after = iStore2.getFavs();
+  log("拉取合并后本机 favs: " + JSON.stringify(after),
+    after.T0005 === 1 && after.T0001 === 999);   /* 并集:本机 T0005 保留,远端 T0001 加入 */
+
+  /* 回推自愈:服务器应收到并集 */
+  await sleep(2500);
+  const srv2 = await (await fetch("/api/sync")).json();
+  const fv2 = srv2.favs && srv2.favs.v || {};
+  log("回推后服务器 favs: " + JSON.stringify(fv2), fv2.T0005 && fv2.T0001);
+
+  /* 收藏 tab 显示 */
+  doc2.querySelectorAll("#home-tabs .tab")[1].click();
+  await sleep(500);
+  const items = doc2.querySelectorAll(".book-item");
+  log("收藏tab条数=" + items.length + " 徽章='" + doc2.getElementById("fav-count").textContent + "'", items.length >= 1);
+  log("错误: " + (errs2.length ? errs2.join(" | ") : "无"), errs2.length === 0);
+
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

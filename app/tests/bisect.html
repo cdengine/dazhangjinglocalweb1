@@ -1,0 +1,313 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><pre id="results">init</pre><iframe id="app" src="../index.html" style="height:400px;width:100%"></iframe><script>
+
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  log("main 开始", true);
+  const ifr = document.getElementById("app");
+  /* 纯轮询等待真实文档加载(避免 onload 竞态;初始 about:blank 无脚本可区分) */
+  let docReady = false;
+  for (let i = 0; i < 200 && !docReady; i++) {
+    const d = ifr.contentDocument;
+    if (d && d.body && d.scripts.length >= 10) docReady = true;
+    else await sleep(100);
+  }
+  if (!docReady) {
+    log("iframe 加载超时", false);
+    return;
+  }
+  const win = ifr.contentWindow;
+  const doc = ifr.contentDocument;
+
+  /* 错误捕获必须在应用初始化前挂上 */
+  const errs = [];
+  win.addEventListener("error", e => errs.push("window.onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || x).join(" ")); origErr.apply(win.console, a); };
+
+  log("iframe readyState: " + doc.readyState + " 脚本数: " + doc.scripts.length, doc.scripts.length >= 10);
+  /* 等待应用初始化(索引加载 + 首页列表渲染) */
+  for (let i = 0; i < 60; i++) {
+    if (doc.querySelectorAll(".book-item").length > 0) break;
+    await sleep(250);
+  }
+  log("轮询后 book-item: " + doc.querySelectorAll(".book-item").length
+    + (errs.length ? " | 错误: " + errs.join(";") : ""), doc.querySelectorAll(".book-item").length > 0);
+
+  try {
+    /* 1. 首页列表:默认只显示 T 大正藏,全量渲染无"加载更多" */
+    let items = doc.querySelectorAll(".book-item");
+    const tCount = win.eval("Search").books.filter(b => /^T\d/.test(b.id)).length;
+    const allT = Array.from(items).every(x => x.querySelector(".book-meta").textContent.indexOf("T") === 0);
+    log("默认列表: T 书 " + items.length + "/" + tCount + " 部, 全部 T 开头: " + allT,
+      items.length === tCount && allT);
+    log("T 视图无'加载更多'按钮", !doc.getElementById("load-more"));
+    log("release 徽章: " + (doc.getElementById("release-badge").textContent || "空"), doc.getElementById("release-badge").textContent.includes(win.eval("CBETA_RELEASE.name")));
+
+    /* 1.2 快速滚动条:长列表显示,拖动跳转 */
+    const scr = doc.getElementById("scrubber");
+    log("长列表显示滚动条", !scr.hidden);
+    const scY0 = win.scrollY;
+    scr.dispatchEvent(new win.PointerEvent("pointerdown", { clientY: 100, bubbles: true }));
+    win.dispatchEvent(new win.PointerEvent("pointermove", { clientY: 500, bubbles: true }));
+    await sleep(150);
+    const scY1 = win.scrollY;
+    const bubble = doc.getElementById("scrub-bubble");
+    log("拖动后页面滚动: " + scY0 + " → " + scY1, scY1 > scY0 + 50);
+    log("拖动显示书目气泡: " + (bubble.textContent || "").slice(0, 20),
+      !bubble.hidden && bubble.textContent.indexOf("/2457") >= 0);
+    win.dispatchEvent(new win.PointerEvent("pointerup", { bubbles: true }));
+    await sleep(100);
+    log("松手后气泡隐藏", bubble.hidden === true);
+
+    /* 1.5 切到"全部藏别"→ 恢复分页 */
+    const fsel = doc.getElementById("filter-select");
+    fsel.value = "all";
+    fsel.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(800);
+    log("全部藏别: 分页渲染 " + doc.querySelectorAll(".book-item").length + " 条, 有加载更多: " + !!doc.getElementById("load-more"),
+      doc.querySelectorAll(".book-item").length === 60 && !!doc.getElementById("load-more"));
+    fsel.value = "T";
+    fsel.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(800);
+    log("切回 T: " + doc.querySelectorAll(".book-item").length + " 条", doc.querySelectorAll(".book-item").length === tCount);
+
+    const input = doc.getElementById("search-input");
+    const iStore = win.eval("Store");
+
+    /* 2. 搜索:简体→繁体 */
+    input.value = "华严";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await sleep(2500);
+    items = doc.querySelectorAll(".book-item");
+    log("简体搜索'华严'结果: " + items.length, items.length > 0);
+    log("短结果隐藏滚动条", doc.getElementById("scrubber").hidden === true);
+    log("历史已记录'华严'", iStore.getHistory().includes("华严"));
+
+    /* 3. 模糊搜索:部分+部分(法华 → 妙法蓮華經) */
+    input.value = "法华";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await sleep(2500);
+    items = doc.querySelectorAll(".book-item");
+    log("模糊'法华'DOM 结果: " + items.length + " 条", items.length > 0);
+    const res2 = await win.eval("Search").run("法华");
+    const t0262 = res2.find(r => r.book.id === "T0262");
+    const fh = res2.find(r => r.book.title === "妙法蓮華經");
+    log("搜索引擎含 T0262(妙法蓮華經): " + !!t0262 + (t0262 ? " 排名#" + res2.indexOf(t0262) : ""), !!t0262);
+    log("搜索引擎含'妙法蓮華經': " + !!fh + (fh ? " 排名#" + res2.indexOf(fh) : ""), !!fh);
+
+    /* 4. 搜索历史面板 */
+    input.value = "";
+    input.dispatchEvent(new win.Event("focus", { bubbles: true }));
+    await sleep(200);
+    const panel = doc.getElementById("history-panel");
+    log("历史面板显示: " + iStore.getHistory().length + " 条", !panel.hidden && panel.querySelectorAll(".history-item").length === 2);
+    /* 删除"华严"这条 */
+    const rows = panel.querySelectorAll(".history-item");
+    let target = null;
+    rows.forEach(r => { if (r.querySelector(".hq").textContent === "华严") target = r; });
+    if (target) {
+      target.querySelector(".hd").click();
+      await sleep(200);
+      log("删除单条后历史: " + JSON.stringify(iStore.getHistory()), !iStore.getHistory().includes("华严") && iStore.getHistory().includes("法华"));
+    } else {
+      log("删除单条: 找不到'华严'记录", false);
+    }
+    /* 点击记录重搜 */
+    const hRow = panel.querySelector(".history-item");
+    if (hRow) {
+      hRow.click();
+      await sleep(2500);
+      items = doc.querySelectorAll(".book-item");
+      log("点击历史记录重搜: " + items.length + " 条", items.length > 0 && doc.getElementById("search-input").value === "法华");
+    }
+
+    /* 5. 打开妙法蓮華經(T0262,用户报告的空白书),hash 直达 */
+    iStore.toggleFav("T0262");
+    await sleep(200);
+    log("收藏切换", iStore.isFav("T0262"));
+    /* 同步推送验证:等待去抖推送后检查服务器存储 */
+    await sleep(2500);
+    try {
+      const sdata = await (await fetch("/api/sync")).json();
+      log("同步已推送收藏", sdata.favs && sdata.favs.v && sdata.favs.v.T0262);
+    } catch (e) {
+      log("同步推送检查异常: " + e.message, false);
+    }
+    win.location.hash = "#/read/T0262";
+    await sleep(3500);
+      const rTitle = doc.getElementById("r-title");
+      const rContent = doc.getElementById("r-content");
+      log("T0262 标题: " + (rTitle ? rTitle.textContent : "?"), rTitle && rTitle.textContent.indexOf("妙法") >= 0);
+      const textLen = rContent ? rContent.textContent.length : 0;
+      log("T0262 正文渲染字数: " + textLen, textLen > 500);
+      /* 可见性检查:自闭合 <a/> 曾把内容吞进锚点导致整段不可见 */
+      const p_h1 = rContent.querySelector("p.h1");
+      const pv = p_h1 ? p_h1.getBoundingClientRect().height : 0;
+      log("御製序(p.h1)可见高度: " + pv.toFixed(1), pv > 0);
+      const a1 = rContent.querySelector('a[id="mulu1"]');
+      log("mulu1 锚点不包裹内容", !!a1 && a1.childNodes.length === 0);
+      log("T0262 卷数: " + doc.getElementById("r-juan-select").options.length, doc.getElementById("r-juan-select").options.length === 7);
+      log("阅读器可见", !doc.getElementById("view-reader").hidden && doc.getElementById("view-home").hidden);
+      log("阅读页隐藏首页搜索框", doc.getElementById("topbar").hidden === true);
+      if (errs.length) log("捕获错误: " + errs.join(" | "), false);
+
+      /* 6.5 阅读页设置按钮 */
+      doc.getElementById("r-settings").click();
+      await sleep(300);
+      log("阅读页设置按钮打开弹层", !doc.getElementById("settings").hidden);
+      log("同步开关默认开启", doc.querySelector('#set-sync button[data-v="on"]').classList.contains("on"));
+      doc.getElementById("settings-close").click();
+      await sleep(200);
+
+      /* 6. 繁体→简体 */
+      doc.getElementById("r-han").click();
+      await sleep(2500);
+      const bodyText = rContent.textContent;
+      log("简体切换: 含'无'(简)", bodyText.indexOf("无") >= 0);
+      log("简体切换: 不含'無'(繁)", bodyText.indexOf("無") < 0);
+      const p_h1b = rContent.querySelector("p.h1");
+      const pvb = p_h1b ? p_h1b.getBoundingClientRect().height : 0;
+      log("简体后 p.h1 仍可见: height=" + pvb.toFixed(1), pvb > 0);
+
+      /* 7. 高亮(直接调用底层函数;书 id 动态获取) */
+      const inner = rContent.querySelector(".r-content-inner");
+      const bookId = win.eval("Reader.book.id");
+      const fullText = (() => {
+        const w2 = doc.createTreeWalker(inner, win.NodeFilter.SHOW_TEXT);
+        let s = "";
+        while (w2.nextNode()) s += w2.currentNode.data;
+        return s;
+      })();
+      log("卷正文文本量: " + fullText.length, fullText.length > 500);
+      const probe = fullText.slice(200, 240);
+      const startIdx = fullText.indexOf(probe);
+      const marks = win.wrapRange(inner, startIdx, startIdx + probe.length);
+      log("wrapRange 标记数: " + (marks ? marks.length : 0), marks && marks.length >= 1);
+      marks.forEach(m => m.setAttribute("data-uid", "test-uid-1"));
+      const curJuan = win.eval("Reader.cur");
+      iStore.addHighlight({ uid: "test-uid-1", book: bookId, j: curJuan, s: startIdx, e: startIdx + probe.length, text: probe, date: Date.now() });
+      log("高亮持久化 (第" + curJuan + "卷)", iStore.highlightsOfBook(bookId).length === 1);
+      /* 切卷再切回,验证恢复 */
+      const selBox = doc.getElementById("r-juan-select");
+      selBox.value = "2";
+      selBox.dispatchEvent(new win.Event("change", { bubbles: true }));
+      await sleep(2000);
+      selBox.value = "1";
+      selBox.dispatchEvent(new win.Event("change", { bubbles: true }));
+      await sleep(2500);
+      const reapplied = rContent.querySelectorAll('mark[data-uid="test-uid-1"]').length;
+      log("重渲染后高亮恢复: " + reapplied, reapplied >= 1);
+
+      /* 8. 注音 */
+      doc.getElementById("r-pinyin").click();
+      await sleep(2500);
+      const rubies = rContent.querySelectorAll("ruby").length;
+      log("注音 ruby 数量: " + rubies, rubies > 0);
+      const rtSample = rContent.querySelector("ruby rt");
+      log("注音样例: " + (rtSample ? rtSample.textContent : "无"), !!rtSample && /^[a-zāáǎàēéěèīíǐìōóǒòūúǔùüǖǘǚǜ]/.test(rtSample.textContent));
+
+      /* 9. 上一卷/下一卷 */
+      const curBefore = win.eval("Reader.cur");
+      doc.getElementById("r-next").click();
+      await sleep(2000);
+      const sel = doc.getElementById("r-juan-select");
+      log("下一卷: " + curBefore + " → " + sel.value, sel.value === String(curBefore + 1));
+      doc.getElementById("r-prev").click();
+      await sleep(2000);
+      log("上一卷: " + sel.value + " → " + win.eval("Reader.cur"), win.eval("Reader.cur") === curBefore);
+
+      /* 10. 书签 / 目录 */
+      doc.getElementById("r-bm").click();
+      await sleep(200);
+      log("书签已添加", iStore.getBookmarks(bookId).length === 1);
+      doc.getElementById("r-toc-btn").click();
+      await sleep(300);
+      const chItems = doc.querySelectorAll("#drawer-list .chapter-item").length;
+      log("目录抽屉章节数: " + chItems, chItems > 0);
+
+      /* 11. 返回 + 收藏 */
+      doc.getElementById("r-back").click();
+      await sleep(800);
+      log("返回首页", !doc.getElementById("view-home").hidden);
+      log("返回后显示搜索框", doc.getElementById("topbar").hidden === false);
+
+    /* 12. 收藏 tab */
+    doc.querySelectorAll("#home-tabs .tab")[1].click();
+    await sleep(400);
+    items = doc.querySelectorAll(".book-item");
+    log("收藏列表条数: " + items.length, items.length >= 1);
+
+    /* 13. 书签集中管理:分组折叠/展开/点击跳转 */
+    doc.querySelectorAll("#home-tabs .tab")[3].click();   // 书签 tab
+    await sleep(400);
+    const groups = doc.querySelectorAll(".bm-group");
+    log("书签分组数: " + groups.length, groups.length === 1);
+    const bmBody = doc.querySelector(".bm-group-body");
+    log("书签组默认折叠", bmBody && bmBody.hidden === true);
+    doc.querySelector(".bm-group-head").click();
+    await sleep(200);
+    log("点击书名展开书签", bmBody && bmBody.hidden === false);
+    doc.querySelector(".bm-gitem").click();
+    await sleep(3500);
+    log("书签跳转: 阅读页打开", !doc.getElementById("view-reader").hidden);
+    log("书签跳转目标: " + doc.getElementById("r-title").textContent,
+      doc.getElementById("r-title").textContent.indexOf("妙法") >= 0);
+
+    /* 14. 图片支持:打开 T2015 第 2 卷(含 4 张图),验证 blob URL 与真实加载 */
+    win.location.hash = "#/read/T2015";
+    await sleep(3000);
+    const rc2 = doc.getElementById("r-content");
+    const sel2 = doc.getElementById("r-juan-select");
+    sel2.value = "2";
+    sel2.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(2500);
+    /* 等待图片解码完成(最多 5s) */
+    for (let i = 0; i < 20; i++) {
+      if (Array.from(rc2.querySelectorAll("img")).some(x => x.naturalWidth > 0)) break;
+      await sleep(250);
+    }
+    const imgs = rc2.querySelectorAll("img");
+    let blobImgs = 0, loadedImgs = 0;
+    imgs.forEach(i => {
+      if (i.src.indexOf("blob:") === 0) blobImgs++;
+      if (i.naturalWidth > 0) loadedImgs++;
+    });
+    log("图片: " + imgs.length + " 个, blob 化 " + blobImgs + ", 已解码 " + loadedImgs,
+      imgs.length >= 1 && blobImgs >= 1 && loadedImgs >= 1);
+
+    /* 15. 偈颂显示:独立成行 + 两小句 + 可配置着色 */
+    win.location.hash = "#/read/T0262";
+    await sleep(3000);
+    const sel3 = doc.getElementById("r-juan-select");
+    sel3.value = "7";
+    sel3.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(2500);
+    const rows = doc.querySelectorAll("#r-content .lg-row");
+    log("偈颂行数: " + rows.length, rows.length >= 10);
+    const disp0 = rows.length ? win.getComputedStyle(rows[0]).display : "";
+    log("偈颂独立成行: " + disp0, disp0 === "block");
+    log("行内含两小句(全角空格分隔): " + (rows[0] && rows[0].textContent.indexOf("　") >= 0),
+      rows[0] && rows[0].textContent.indexOf("　") >= 0);
+    const cOn = rows.length ? win.getComputedStyle(rows[0]).color : "";
+    const bodyColor = win.getComputedStyle(doc.body).color;
+    log("偈颂着色生效: " + cOn + " ≠ 正文 " + bodyColor, !!cOn && cOn !== bodyColor);
+    doc.getElementById("r-settings").click();
+    await sleep(300);
+    doc.querySelector('#set-verse button[data-v="off"]').click();
+    await sleep(200);
+    doc.getElementById("settings-close").click();
+    await sleep(300);
+    const cOff = rows.length ? win.getComputedStyle(rows[0]).color : "";
+    log("关闭着色后=正文色: " + cOff, !!cOff && cOff === bodyColor);
+
+    log("═══ 冒烟测试完成 ═══", true);
+  } catch (e) {
+    log("异常: " + e.message + "\n" + (e.stack || "").split("\n").slice(0, 3).join("\n"), false);
+  }
+}
+main();
+
+</script></body></html>

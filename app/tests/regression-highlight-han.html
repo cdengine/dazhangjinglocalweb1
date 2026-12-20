@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>高亮繁简切换保持回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull */
+
+  /* 禁用 sync + 清空高亮,避免测试数据进服务器 */
+  win.eval(`
+    App.settings.sync = false; Store.setSettings(App.settings);
+    localStorage.removeItem("cbeta.hls");
+  `);
+
+  try {
+    win.location.hash = "#/read/T0262";
+    await sleep(4000);
+    log("进入阅读页", !doc.getElementById("view-reader").hidden);
+
+    /* 切简体,等 OpenCC 加载与正文重渲染 */
+    win.eval(`App.settings.han = "简"; App.saveSettings(); App.applySettings();`);
+    await sleep(3500);
+    const simpOk = win.eval(`document.querySelector(".r-content-inner").textContent.indexOf("如是我闻") >= 0`);
+    log("简体正文含「如是我闻」", win.eval("App.settings.han") === "简" && simpOk);
+
+    /* 简体模式下添加高亮(存储文本为简体快照) */
+    const r1 = win.eval(`(function(){
+      var inner = document.querySelector(".r-content-inner");
+      var map = buildTextMap(inner);
+      var full = map.map(m => m.node.data).join("");
+      var idx = full.indexOf("如是我闻");
+      if (idx < 0) return "noprobe";
+      var marks = wrapRange(inner, idx, idx + 4) || [];
+      marks.forEach(m => m.setAttribute("data-uid", "reg-han-1"));
+      Store.addHighlight({ uid: "reg-han-1", book: "T0262", j: Reader.cur, s: idx, e: idx + 4,
+                           text: "如是我闻", date: Date.now() });
+      return "ok";
+    })()`);
+    log("简体创建高亮: " + r1, r1 === "ok"
+      && doc.querySelectorAll('mark[data-uid="reg-han-1"]').length >= 1);
+
+    /* 切繁体:正文变繁体而存储文本为简体 → 兜底 s2t 匹配应保留高亮 */
+    win.eval(`App.settings.han = "繁"; App.saveSettings(); App.applySettings();`);
+    await sleep(3500);
+    const tradMark = doc.querySelectorAll('mark[data-uid="reg-han-1"]').length;
+    const tradBody = win.eval(`document.querySelector(".r-content-inner").textContent.indexOf("如是我聞") >= 0`);
+    log("繁体正文且高亮保持: mark=" + tradMark, !!tradBody && tradMark >= 1);
+
+    /* 切回简体:反方向(存储简体 + t2s)也应保留 */
+    win.eval(`App.settings.han = "简"; App.saveSettings(); App.applySettings();`);
+    await sleep(3500);
+    const backMark = doc.querySelectorAll('mark[data-uid="reg-han-1"]').length;
+    log("切回简体高亮保持: mark=" + backMark, backMark >= 1);
+
+    /* 清理测试高亮并恢复缺省繁简 */
+    win.eval(`Store.removeHighlight("reg-han-1"); App.settings.han = "繁"; App.saveSettings();`);
+    log("清理后高亮清除", win.eval("Store.highlightsOfBook('T0262').length") === 0);
+  } catch (e) {
+    log("异常: " + e.message, false);
+  }
+  if (errs.length) log("页面错误: " + errs.join(" | "), false);
+  out.push("═══ 繁简高亮回归完成 ═══");
+  document.getElementById("results").textContent = out.join("\n");
+}
+main();
+</script>
+</body></html>

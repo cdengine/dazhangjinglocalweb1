@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>调试页</title></head>
+<body>
+<pre id="out">…</pre>
+<iframe id="f" src="about:blank" style="display:none"></iframe>
+<script src="../js/vendor/pinyin-pro.js"></script>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("out").textContent = out.join("\n"); }
+
+/* 1. pinyin-pro 直测(各种用法组合) */
+function t(name, fn) {
+  try { const r = fn(); log(name + " => " + JSON.stringify(r), r !== undefined && r !== null); }
+  catch (e) { log(name + " 异常: " + e.message, false); }
+}
+t("pinyin(般若) 默认", () => pinyinPro.pinyin("般若"));
+t("pinyin(般若) symbol/array", () => pinyinPro.pinyin("般若", { toneType: "symbol", type: "array" }));
+t("pinyin(般若) 仅toneType", () => pinyinPro.pinyin("般若", { toneType: "symbol" }));
+t("match(般若) symbol/array", () => pinyinPro.match("般若", { toneType: "symbol", type: "array" }));
+t("match(般若) 默认", () => pinyinPro.match("般若"));
+t("pinyin('a') ", () => pinyinPro.pinyin("a"));
+t("typeof pinyinPro", () => typeof pinyinPro);
+t("keys", () => Object.keys(pinyinPro).slice(0, 8));
+t("pinyin('')", () => pinyinPro.pinyin(""));
+t("pinyin(般若) type:all", () => pinyinPro.pinyin("般若", { toneType: "symbol", type: "all" }));
+t("pinyin('般若') v:true", () => pinyinPro.pinyin("般若", { v: true }));
+
+/* 2. iframe 内 selection 隔离测试 */
+(async () => {
+  const ifr = document.getElementById("f");
+  ifr.onload = () => (async () => {
+    try {
+      const w = ifr.contentWindow, d = ifr.contentDocument;
+      d.body.innerHTML = "<p>一二三四五六七八九十甲乙丙丁戊己庚辛壬癸</p>";
+      const p = d.querySelector("p");
+      const tw = d.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      const tn = tw.nextNode();
+      const r = d.createRange();
+      r.setStart(tn, 0);
+      r.setEnd(tn, 5);
+      const s = w.getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      w.focus();   // 先聚焦再检查
+      await new Promise(res => setTimeout(res, 50));
+      log("iframe selection toString: " + JSON.stringify(s.toString()), s.toString().length > 0);
+      log("selection rangeCount: " + s.rangeCount, s.rangeCount === 1);
+    } catch (e) {
+      log("selection 测试异常: " + e.message, false);
+    }
+  })();
+  ifr.src = "about:blank";
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>多音字注音修复验证</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:500px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+
+  /* 加载注音组件(含佛典词典注册 + 词表整词注音) */
+  await win.eval("ensurePinyin()");
+  await sleep(500);
+
+  /* 0. 词表已加载 */
+  const terms = await win.eval("window.CBETA_BUDDHIST_TERMS || null");
+  log("佛经词表已加载: " + (terms ? Object.keys(terms).length + " 词" : "未加载"), !!terms && Object.keys(terms).length > 3000);
+
+  const testCases = [
+    ["般若波羅蜜多心經", ["bō","rě","bō","luó","mì","duō","xīn","jīng"]],
+    ["南無阿彌陀佛", ["nā","mó","ā","mí","tuó","fó"]],
+    ["如是我聞", ["rú","shì","wǒ","wén"]],
+    ["一時佛在舍衛國祇樹給孤獨園", ["yì","shí","fó","zài","shè","wèi","guó","qí","shù","jǐ","gū","dú","yuán"]],
+    ["佛告長者須菩提", ["fó","gào","zhǎng","zhě","xū","pú","tí"]],
+    ["入大藏經中", ["rù","dà","zàng","jīng","zhōng"]],
+    ["諸法空相不生不滅", ["zhū","fǎ","kōng","xiāng","bù","shēng","bú","miè"]],
+    ["地藏經", ["dì","zàng","jīng"]],
+    ["增長善根", ["zēng","zhǎng","shàn","gēn"]],
+    ["常住涅槃", ["cháng","zhù","niè","pán"]],
+    ["大乘經典", ["dà","shèng","jīng","diǎn"]],
+    ["三藏十二部", ["sān","zàng","shí","èr","bù"]],
+    ["供養十方佛", ["gòng","yǎng","shí","fāng","fó"]],
+    ["舍利弗問佛", ["shè","lì","fú","wèn","fó"]],
+    ["阿難陀聽法", ["ā","nán","tuó","tīng","fǎ"]],
+    ["給孤獨園中", ["jǐ","gū","dú","yuán","zhōng"]],
+    ["一念剎那", ["yí","niàn","chà","nà"]],
+    ["梵唄清音", ["fàn","bài","qīng","yīn"]],
+    ["高懸寶幢", ["gāo","xuán","bǎo","chuáng"]],
+    ["蓮華座上", ["lián","huā","zuò","shàng"]],
+    ["兜率內院", ["dōu","shuài","nèi","yuàn"]],
+  ];
+
+  let allOk = true;
+  for (const [text, expect] of testCases) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    win.eval("annotate")(div, "all");
+    const got = Array.from(div.querySelectorAll("ruby rt")).map(r => r.textContent);
+    const ok = got.length === expect.length && got.every((p, i) => p === expect[i]);
+    if (!ok) allOk = false;
+    log((ok ? "✓ " : "✗ ") + text + "  →  [" + got.join(" ") + "]"
+      + (ok ? "" : "  (期望 [" + expect.join(" ") + "])"), ok);
+  }
+  log("注音结果全部正确", allOk);
+
+  /* 词表整词注音:佛经词级读音(词表 > pinyin-pro 逐字) */
+  const termCases = [
+    ["阿耨多羅三藐三菩提", ["ā","nòu","duō","luó","sān","miǎo","sān","pú","tí"]],
+    ["南無阿彌陀佛", ["nā","mó","ā","mí","tuó","fó"]],
+    ["阿彌陀佛", ["ā","mí","tuó","fó"]],
+    ["薄伽梵", ["bó","qié","fàn"]],
+    ["目犍連", ["mù","qián","lián"]],
+    ["摩睺羅伽", ["mó","hóu","luó","qié"]],
+    ["頻婆娑羅", ["pín","pó","suō","luó"]],
+    ["多陀阿伽度", ["duō","tuó","ā","qié","dù"]],
+    ["維摩詰經", ["wéi","mó","jié","jīng"]],
+    ["毗沙門天王", ["pí","shā","mén","tiān","wáng"]],
+    ["提婆達多", ["tí","pó","dá","duō"]],
+    ["羅睺羅", ["luó","hóu","luó"]],
+    ["乾闥婆", ["qián","tà","pó"]],
+    ["緊那羅", ["jǐn","nà","luó"]],
+    ["迦樓羅", ["jiā","lóu","luó"]],
+    ["文殊師利", ["wén","shū","shī","lì"]],
+    ["阿蘭若", ["ā","lán","rě"]],
+    ["楞伽經", ["léng","qié","jīng"]],
+    ["僧伽藍", ["sēng","qié","lán"]],
+    ["大迦葉", ["dà","jiā","shè"]],
+  ];
+  let allTermsOk = true;
+  for (const [text, expect] of termCases) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    win.eval("annotate")(div, "all");
+    const got = Array.from(div.querySelectorAll("ruby rt")).map(r => r.textContent);
+    const ok = got.length === expect.length && got.every((p, i) => p === expect[i]);
+    if (!ok) allTermsOk = false;
+    log((ok ? "✓ " : "✗ ") + "词表 " + text + "  →  [" + got.join(" ") + "]"
+      + (ok ? "" : "  (期望 [" + expect.join(" ") + "])"), ok);
+  }
+  log("佛经词表整词注音全部正确", allTermsOk);
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+}
+main();
+</script>
+</body>
+</html>

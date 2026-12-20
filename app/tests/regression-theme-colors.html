@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>预定义主题 + 衍生色可调/色带回归</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function ready() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  for (let i = 0; i < 60 && !(ifr.contentDocument.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);
+}
+function cssVar(doc, name) { return getComputedStyle(doc.documentElement).getPropertyValue(name).trim(); }
+function clickTheme(win, v) { win.eval(`document.querySelector("#set-theme button[data-v='${v}']").click();`); }
+function setColorInput(win, id, hex) {
+  win.eval(`
+    var i = document.getElementById("${id}");
+    i.value = "${hex}"; i.dispatchEvent(new Event("input", {bubbles:true}));
+    i.dispatchEvent(new Event("change", {bubbles:true}));
+  `);
+}
+async function main() {
+  const ifr = document.getElementById("app");
+  await ready();
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+
+  /* ── 测试 1:新预定义主题(绿野/清泉/紫夜)切换生效 ── */
+  const THEMES = {
+    forest: { bg: "#eef2ea", verse: "#3f7a5f" },
+    ocean:  { bg: "#eef3f6", verse: "#5a7d9a" },
+    violet: { bg: "#201a2c", verse: "#b3a1e0" },
+  };
+  for (const [v, expect] of Object.entries(THEMES)) {
+    clickTheme(win, v);
+    await sleep(250);
+    const dt = doc.documentElement.dataset.theme;
+    const bg = cssVar(doc, "--bg");
+    const verse = cssVar(doc, "--verse");
+    log("主题 " + v + ": data-theme=" + dt + " bg=" + bg + " verse=" + verse,
+      dt === v && bg === expect.bg && verse === expect.verse);
+  }
+
+  /* ── 测试 2:衍生色手动覆盖——改 bgSoft 后再改 bg,bgSoft 保持手动值不跟随 ── */
+  clickTheme(win, "custom");
+  await sleep(250);
+  setColorInput(win, "set-bg-soft", "#112233");
+  setColorInput(win, "set-bg", "#aabbcc");
+  await sleep(150);
+  const bgSoft1 = cssVar(doc, "--bg-soft");
+  const ccSoft = win.eval("App.settings.customColors.bgSoft");
+  log("bg=#aabbcc 后 bgSoft=" + bgSoft1 + "(手动 #112233 保持,不跟随 bg)", bgSoft1 === "#112233" && ccSoft === "#112233");
+
+  /* ── 测试 3:重设默认 → 衍生色重新跟随主色 ── */
+  win.eval(`document.getElementById("reset-colors").click();`);
+  await sleep(150);
+  const bgSoft2 = cssVar(doc, "--bg-soft");
+  const manual = win.eval("App.settings.customColorsManual") || [];
+  log("reset 后 bgSoft=" + bgSoft2 + " 应回 bg(#f3ead8) 衍生 #e0d7c7; manual=" + JSON.stringify(manual),
+    bgSoft2 === "#e0d7c7" && manual.length === 0);
+
+  /* ── 测试 4:预设色带点击应用 ── */
+  win.eval(`
+    var cell = document.getElementById("set-accent").closest(".cc-cell");
+    var target = Array.from(cell.querySelectorAll(".cc-swatch")).find(b => b.dataset.color === "#ff9500");
+    target.click();
+  `);
+  await sleep(150);
+  const accent = cssVar(doc, "--accent");
+  const ccAccent = win.eval("App.settings.customColors.accent");
+  log("色带点 #ff9500 后 --accent=" + accent + " cc.accent=" + ccAccent, accent === "#ff9500" && ccAccent === "#ff9500");
+
+  log("═══ 完成 ═══", true);
+  document.title = "TC-DONE";
+}
+main();
+</script>
+</body>
+</html>

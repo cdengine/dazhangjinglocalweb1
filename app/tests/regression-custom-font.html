@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>自定义字体(导入本机字体文件)回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + (a.map(x => (x && x.message) || x).join(" "))); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2000);   /* 等首轮 Sync.pull 完成,避免服务器数据覆盖测试状态 */
+
+  /* 禁用 sync:本测试写 settings,不碰服务器 */
+  win.eval(`App.settings.sync = false; Store.setSettings(App.settings);`);
+
+  /* ── 1. 入口与校验 ── */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  const addBtn = doc.getElementById("font-add");
+  log("「＋自定义」按钮存在且可见", !!addBtn && addBtn.offsetWidth > 0);
+  const fontBefore = win.eval("App.settings.font");
+  addBtn.click();   /* 无文件被选中:不得改动当前字体(seg 无值按钮已屏蔽) */
+  await sleep(200);
+  log("点击「＋自定义」不改变当前字体",
+    String(win.eval("App.settings.font")) === String(fontBefore));
+
+  const rejected = await win.eval(`CustomFonts.add("坏文件", new ArrayBuffer(16)).then(()=>false, ()=>true)`);
+  log("非法字体文件被拒绝(add 抛错)", rejected === true);
+
+  /* ── 2. 注入一条已导入字体(模拟已注册 FontFace;headless 无法操作文件选择器) ── */
+  win.eval(`CustomFonts.list.push({id:"t1", name:"测试楷体", family:"CF-t1", size:8388608, t:Date.now()});
+            CustomFonts.faces["t1"] = { fake: true };
+            App.renderSettings();`);
+  await sleep(300);
+  const cfBtn = doc.querySelector('#set-font button[data-v="cf:t1"]');
+  log("自定义按钮出现在字体选项", !!cfBtn && cfBtn.offsetWidth > 0);
+  const row = doc.getElementById("custom-font-list");
+  log("管理行显示名称与大小", !row.hidden && row.textContent.indexOf("测试楷体") >= 0 && /MB/.test(row.textContent));
+
+  /* ── 3. 选用:cf:<id> 持久化 + 行内 --content-font ── */
+  cfBtn.click();
+  await sleep(300);
+  const cs = win.getComputedStyle(doc.documentElement);
+  log("选用后 settings.font=cf:t1", win.eval("Store").getSettings().font === "cf:t1");
+  log("data-font=custom", doc.documentElement.dataset.font === "custom");
+  const cv = doc.documentElement.style.getPropertyValue("--content-font");
+  log('--content-font 指向自定义族 (' + cv + ')', cv.indexOf('"CF-t1"') >= 0);
+  log("管理行勾选当前字体", row.textContent.indexOf("✓") >= 0);
+
+  /* 其他设备无此文件的模拟:去掉已注册 Face → 生效回退宋体,存储不改 */
+  win.eval(`delete CustomFonts.faces["t1"]; App.applyContentFont(); App.renderSettings();`);
+  await sleep(200);
+  log("文件缺失时生效回退宋体", doc.documentElement.dataset.font === "serif" &&
+    doc.documentElement.style.getPropertyValue("--content-font") === "");
+  log("存储值仍为 cf:t1(不改写)", win.eval("Store").getSettings().font === "cf:t1");
+  win.eval(`CustomFonts.faces["t1"] = { fake: true }; App.applyContentFont(); App.renderSettings();`);
+  await sleep(200);
+  log("重新可用后恢复自定义", doc.documentElement.dataset.font === "custom");
+
+  /* ── 4. 删除:正在使用时切回宋体并持久化 ──
+     (真实 IndexedDB 删除回调与 headless 虚拟时间竞态,这里 stub remove 只验 UI/持久化路径;
+      IDB 本身已由启动 init 读库 + add 校验覆盖) */
+  win.eval(`CustomFonts.remove = async function (id) {
+    this.list = this.list.filter(m => m.id !== id);
+    delete this.faces[id];
+  };`);
+  const delBtn = row.querySelector('button[data-cf="t1"]');
+  log("管理行有删除按钮", !!delBtn);
+  delBtn.click();
+  await sleep(500);
+  log("删除后按钮消失", !doc.querySelector('#set-font button[data-v="cf:t1"]'));
+  log("删除后字体切回宋体并持久化",
+    doc.documentElement.dataset.font === "serif" && win.eval("Store").getSettings().font === "serif");
+  log("管理行只剩内置字体",
+    doc.getElementById("custom-font-list").textContent.indexOf("测试楷体") < 0
+    && doc.getElementById("custom-font-list").textContent.indexOf("内置") >= 0);
+
+  /* 恢复默认 */
+  doc.getElementById("settings-close").click();
+  await sleep(200);
+
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

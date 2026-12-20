@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>顶栏(目录/词典/卷选择) + 字体选择 + 卷跳转从卷首 回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + (a.map(x => (x && x.message) || x).join(" "))); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2000);   /* 等首轮 Sync.pull 完成,避免服务器数据覆盖测试状态 */
+
+  /* 禁用 sync:本测试写 pos/settings,不碰服务器 */
+  win.eval(`App.settings.sync = false; Store.setSettings(App.settings);`);
+
+  win.location.hash = "#/read/T0262";
+  await sleep(4000);   /* 等 EPUB 解包渲染 */
+  const rc = doc.getElementById("r-content");
+
+  /* ── 1. 顶栏布局:目录/词典/卷选择同排,工具栏不再有目录 ── */
+  const tocBtn = doc.getElementById("r-toc-btn");
+  const dictBtn = doc.getElementById("r-dict-btn");
+  const juanSel = doc.getElementById("r-juan-select");
+  const topInner = doc.querySelector(".r-top-inner");
+  const sameTopRow = [tocBtn, dictBtn, juanSel].every(el =>
+    el && el.closest(".r-top-inner") === topInner);
+  log("目录/词典/卷选择同在顶栏一行", sameTopRow);
+  log("三项顶栏控件可见", [tocBtn, dictBtn, juanSel].every(el => el && el.offsetWidth > 0));
+  log("卷选择选项数=7", juanSel.options.length === 7);
+  log("底部工具栏不再含目录按钮",
+    !doc.getElementById("r-tools-row").contains(tocBtn));
+  log("顶栏不超出视口(设置按钮右缘 ≤ 视口宽)",
+    doc.getElementById("r-settings").getBoundingClientRect().right <= win.innerWidth + 1);
+
+  /* 窄屏(375px)下顶栏仍完整:卷选择可见且不溢出 */
+  const oldW = ifr.style.width;
+  ifr.style.width = "375px";
+  await sleep(400);
+  log("375px 窄屏:卷选择可见且不溢出",
+    juanSel.offsetWidth > 0 && juanSel.getBoundingClientRect().right <= 377);
+  log("375px 窄屏:设置按钮不溢出",
+    doc.getElementById("r-settings").getBoundingClientRect().right <= 377);
+  ifr.style.width = oldW;
+  await sleep(300);
+
+  /* ── 2. 顶栏词典按钮:无选区开空面板,可查询 ── */
+  dictBtn.click();
+  await sleep(400);
+  const panel = doc.getElementById("dict-panel");
+  const dInput = doc.getElementById("dict-input");
+  log("词典按钮打开面板且输入框聚焦", !panel.hidden && doc.activeElement === dInput);
+  log("无选区时输入框为空", dInput.value === "");
+  dInput.value = "般若";
+  dInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+  await sleep(3000);   /* 词典数据懒加载 */
+  const dList = doc.getElementById("dict-list");
+  log("顶栏入口查询'般若'出释义", dList.textContent.indexOf("智慧") >= 0);
+  doc.getElementById("dict-close").click();
+  await sleep(200);
+  log("词典面板关闭", panel.hidden);
+
+  /* ── 3. 字体选择:设置切换 → CSS 变量/计算样式/持久化/重开面板回显 ── */
+  const before = win.getComputedStyle(rc).fontFamily;
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-font button[data-v="kai"]').click();
+  await sleep(400);
+  log("字体=楷体: data-font 已设置", doc.documentElement.dataset.font === "kai");
+  log("字体=楷体: 设置持久化", win.eval("Store").getSettings().font === "kai");
+  const kaiFam = win.getComputedStyle(rc).fontFamily;
+  log("字体=楷体: 正文字体栈含 Kaiti 且已变化 (" + kaiFam.slice(0, 40) + "…)",
+    /kaiti/i.test(kaiFam) && kaiFam !== before);
+  doc.querySelector('#set-font button[data-v="sans"]').click();
+  await sleep(300);
+  log("字体=黑体: data-font=sans", doc.documentElement.dataset.font === "sans");
+  doc.getElementById("settings-close").click();
+  await sleep(200);
+  /* 重开设置面板:选中态回显 */
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  log("重开设置:黑体按钮高亮",
+    doc.querySelector('#set-font button[data-v="sans"]').classList.contains("on"));
+  log("重开设置:楷体按钮不高亮",
+    !doc.querySelector('#set-font button[data-v="kai"]').classList.contains("on"));
+  doc.querySelector('#set-font button[data-v="serif"]').click();   /* 恢复默认 */
+  await sleep(200);
+  log("恢复宋体: 正文字体回到宋体栈", /SimSun|Songti|Noto Serif/i.test(win.getComputedStyle(rc).fontFamily));
+  doc.getElementById("settings-close").click();
+  await sleep(200);
+
+  /* ── 4. 卷跳转从卷首开始(不读目标卷本地进度) ── */
+  const ratio = () => {
+    const max = rc.scrollHeight - rc.clientHeight;
+    return max > 0 ? rc.scrollTop / max : 0;
+  };
+  log("初始打开在第1卷卷首", win.eval("Reader.cur") === 1 && rc.scrollTop === 0);
+
+  /* 卷1读到 40% → 点下一卷:应落在卷2卷首,而非 40% */
+  rc.scrollTop = 0.4 * (rc.scrollHeight - rc.clientHeight);
+  await sleep(200);
+  doc.getElementById("r-next").click();
+  await sleep(2500);
+  log("下一卷: 切到第2卷", win.eval("Reader.cur") === 2);
+  log("下一卷: 从卷首开始(不沿用 40% 进度), scrollTop=" + rc.scrollTop, rc.scrollTop === 0);
+
+  /* 再点上一卷:回到卷1卷首 */
+  doc.getElementById("r-prev").click();
+  await sleep(2500);
+  log("上一卷: 回到第1卷卷首", win.eval("Reader.cur") === 1 && rc.scrollTop === 0);
+
+  /* 重开恢复:显式写入本地进度(卷1 40%)后离开再打开,应恢复到该位置
+     (卷间导航从卷首开始只作用于导航,不改变"重开书恢复进度") */
+  win.location.hash = "#/";
+  await sleep(1000);   /* close() 会 savePos,之后写入才不会被覆盖 */
+  win.eval('Store.setPos("T0262", { j: 1, ratio: 0.4, t: Date.now() });');
+  win.location.hash = "#/read/T0262";
+  await sleep(3500);
+  const r2 = ratio();
+  log("重新打开: 恢复卷1 40% 进度 (实际 " + (r2 * 100).toFixed(1) + "%)",
+    win.eval("Reader.cur") === 1 && r2 > 0.3 && r2 < 0.5);
+
+  /* 顶栏卷选择指定第3卷:从卷3卷首开始 */
+  juanSel.value = "3";
+  juanSel.dispatchEvent(new win.Event("change", { bubbles: true }));
+  await sleep(2500);
+  log("顶栏卷选择第3卷: 从卷首开始", win.eval("Reader.cur") === 3 && rc.scrollTop === 0);
+
+  /* ── 5. 目录按钮(顶栏)仍可开抽屉 ── */
+  tocBtn.click();
+  await sleep(300);
+  const chItems = doc.querySelectorAll("#drawer-list .chapter-item").length;
+  log("顶栏目录按钮打开抽屉且含章节", !doc.getElementById("drawer").hidden && chItems > 0);
+  doc.getElementById("drawer-close").click();
+  await sleep(200);
+
+  /* ── 6. 拼音字体:独立于正文字体,缺省西文无衬线 ── */
+  log("拼音字体缺省=sans", doc.documentElement.dataset.pinyinFont === "sans");
+  log("缺省 --pinyin-font 为西文无衬线栈",
+    /Segoe UI|PingFang|system-ui/i.test(win.getComputedStyle(doc.documentElement).getPropertyValue("--pinyin-font")));
+
+  /* 正文设楷体 + 开生僻字注音,验证 rt 在三种模式下的字体 */
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-font button[data-v="kai"]').click();
+  doc.querySelector('#set-pinyin button[data-v="rare"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(3500);   /* 注音懒加载 + 重渲染 */
+  const rtEl = rc.querySelector("ruby rt");
+  log("注音已渲染(存在 rt)", !!rtEl);
+  const rtSans = rtEl ? win.getComputedStyle(rtEl).fontFamily : "";
+  log("缺省 sans: rt 用西文无衬线,非楷体 (" + rtSans.slice(0, 32) + "…)",
+    !!rtEl && !/kaiti/i.test(rtSans) && /Segoe UI|PingFang|system-ui/i.test(rtSans));
+
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-pinyin-font button[data-v="follow"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(400);
+  log("跟随正文: rt 切到楷体栈", rtEl && /kaiti/i.test(win.getComputedStyle(rtEl).fontFamily));
+
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-pinyin-font button[data-v="serif"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(400);
+  log("西文衬线: rt 含 Georgia/Times", rtEl && /Georgia|Times/i.test(win.getComputedStyle(rtEl).fontFamily));
+  log("拼音字体持久化 serif", win.eval("Store").getSettings().pinyinFont === "serif");
+
+  /* 恢复:拼音字体 sans、注音关、正文宋体 */
+  doc.getElementById("r-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-pinyin-font button[data-v="sans"]').click();
+  doc.querySelector('#set-pinyin button[data-v="off"]').click();
+  doc.querySelector('#set-font button[data-v="serif"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(400);
+
+  /* ── 7. 顶栏书名/作者随繁简切换(EPUB 元数据恒为繁体) ── */
+  const rTitle = doc.getElementById("r-title");
+  const rSub = doc.getElementById("r-sub");
+  const titleT = rTitle.textContent, subT = rSub.textContent;
+  log("初始顶栏为繁体 (" + titleT + " / " + rSub.textContent + ")",
+    titleT.indexOf("蓮") >= 0 && subT.length > 0);
+  doc.getElementById("r-han").click();
+  await sleep(2500);   /* OpenCC 懒加载 + 重渲染(renderJuan 末尾 updateNav 刷顶栏) */
+  log("简体模式: 书名转简 (" + rTitle.textContent + ")",
+    rTitle.textContent.indexOf("莲") >= 0 && rTitle.textContent.indexOf("蓮") < 0);
+  log("简体模式: 副标题(卷/作者)一并转换 (" + rSub.textContent + ")", rSub.textContent !== subT);
+  doc.getElementById("r-han").click();
+  await sleep(1500);
+  log("切回繁体: 书名恢复", rTitle.textContent === titleT);
+  log("切回繁体: 副标题恢复", rSub.textContent === subT);
+
+  /* ── 8. 首页经书名称:繁简 + 字体设定同步 ── */
+  win.location.hash = "#/";
+  await sleep(1200);
+  const firstTitle = () => { const e = doc.querySelector(".book-item .book-title"); return e ? e.textContent : ""; };
+  const firstMeta = () => { const e = doc.querySelector(".book-item .book-meta"); return e ? e.textContent : ""; };
+  const tFirst = firstTitle(), mFirst = firstMeta();
+  log("首页列表渲染(首条 " + tFirst + ")",
+    doc.querySelectorAll(".book-item").length > 0 && tFirst.indexOf("長阿含經") >= 0);
+  log("首页标题/作者为繁体", tFirst.indexOf("經") >= 0 && mFirst.indexOf("後秦") >= 0);
+
+  /* 首页设置切简体 → 列表应即时同步转换(无需重进页面) */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-han button[data-v="简"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(1200);
+  const tSimp = firstTitle(), mSimp = firstMeta();
+  log("简体模式: 经名同步转简 (" + tSimp + ")",
+    tSimp.indexOf("长阿含经") >= 0 && tSimp.indexOf("長阿含經") < 0);
+  log("简体模式: 作者一并转换 (" + mSimp.slice(0, 24) + "…)",
+    mSimp.indexOf("后秦") >= 0 && mSimp.indexOf("後秦") < 0);
+
+  /* 字体设定作用于首页经书名称(含章节预览) */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-font button[data-v="kai"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(400);
+  log("首页经名用正文字体(楷)", /kaiti/i.test(win.getComputedStyle(doc.querySelector(".book-title")).fontFamily));
+  const chFam = doc.querySelector(".book-ch") ? win.getComputedStyle(doc.querySelector(".book-ch")).fontFamily : "";
+  log("章节预览跟随正文字体", /kaiti/i.test(chFam));
+
+  /* 恢复:繁体 + 宋体 */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  doc.querySelector('#set-han button[data-v="繁"]').click();
+  doc.querySelector('#set-font button[data-v="serif"]').click();
+  doc.getElementById("settings-close").click();
+  await sleep(1200);
+  log("切回繁体: 首页经名恢复", firstTitle() === tFirst);
+  log("恢复宋体: 首页经名字体恢复",
+    /SimSun|Songti|Noto Serif/i.test(win.getComputedStyle(doc.querySelector(".book-title")).fontFamily));
+
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

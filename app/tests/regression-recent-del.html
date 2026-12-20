@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>最近阅读 删除/清空 回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull,避免服务器 recent 覆盖测试数据 */
+
+  /* 禁用 sync + 清 recent/pos 测试键,不碰服务器 */
+  win.eval(`
+    App.settings.sync = false; Store.setSettings(App.settings);
+    localStorage.removeItem("cbeta.recent");
+    Object.keys(localStorage).forEach(k => {
+      if (k.indexOf("cbeta.pos.") === 0) localStorage.removeItem(k);
+    });
+  `);
+
+  /* ── 1. 迁移:无 recent 键时,从 pos.<书> 按打开时间倒序生成 ── */
+  win.localStorage.setItem("cbeta.pos.T0262", JSON.stringify({ j: 1, ratio: 0.5, t: 1000 }));
+  win.localStorage.setItem("cbeta.pos.T0263", JSON.stringify({ j: 2, ratio: 0.2, t: 2000 }));
+  const mig = win.eval("Store.getRecent().map(r => r.id + ':' + r.t).join(',')");
+  log("无 recent 键时从 pos 迁移(按时间倒序): [" + mig + "]", mig === "T0263:2000,T0262:1000");
+
+  /* ── 2. 单个删除:仅移除 recent,保留 pos 进度 ── */
+  win.eval("Store.removeRecent('T0263')");
+  const ids1 = win.eval("Store.getRecent().map(r => r.id).join(',')");
+  const pos1 = win.eval("JSON.stringify(Store.getPos('T0263'))");
+  log("removeRecent 后 recent 无 T0263: [" + ids1 + "], pos 保留: " + pos1,
+    ids1 === "T0262" && pos1 !== "null");
+
+  /* ── 3. 清空全部 ── */
+  win.eval("Store.clearRecent()");
+  const n0 = win.eval("Store.getRecent().length");
+  log("clearRecent 后 recent 为空: " + n0, n0 === 0);
+  const pos2 = win.eval("JSON.stringify(Store.getPos('T0262'))");
+  log("清空后进度不受影响: " + pos2, pos2 !== "null");
+
+  /* ── 4. 删除后重新打开(setPos)重新出现 ── */
+  win.eval("Store.setPos('T0262', { j: 1, ratio: 0.55, t: 3000 })");
+  const ids2 = win.eval("Store.getRecent().map(r => r.id).join(',')");
+  log("setPos 后 recent 重新出现 T0262: [" + ids2 + "]", ids2 === "T0262");
+
+  /* ── 5. UI:最近阅读 tab 头部「清空全部」+ 每条「删除」按钮 ── */
+  win.eval("Store.setPos('T0262', { j: 1, ratio: 0.55, t: 3000 })");
+  win.eval("Store.setPos('T0263', { j: 2, ratio: 0.2, t: 2000 })");
+  doc.querySelector("#home-tabs .tab[data-tab='recent']").click();
+  await sleep(600);
+  const headText = doc.querySelector(".recent-head .recent-title") ?
+    doc.querySelector(".recent-head .recent-title").textContent : "";
+  const delBtns = doc.querySelectorAll(".recent-head + .book-item .recent-del, .book-item .recent-del").length;
+  const clearBtn = !!doc.querySelector(".recent-head .recent-clear");
+  log("recent tab 显示头部: [" + headText + "], 删除按钮数: " + delBtns + ", 有清空按钮: " + clearBtn,
+    headText === "最近阅读 · 2 本" && delBtns === 2 && clearBtn);
+
+  /* ── 5b. 点击单个删除按钮:T0262 从 recent 消失,pos 保留 ── */
+  const firstDel = doc.querySelector(".book-item .recent-del");
+  const firstTitle = firstDel.closest(".book-item").querySelector(".book-title").textContent;
+  firstDel.click();
+  await sleep(600);
+  const idsAfter = win.eval("Store.getRecent().map(r => r.id).join(',')");
+  const posAfter = win.eval("JSON.stringify(Store.getPos('T0262'))");
+  const itemsShown = Array.from(doc.querySelectorAll(".book-item .book-title")).map(b => b.textContent);
+  log("删除 " + firstTitle + " 后 recent: [" + idsAfter + "], pos 保留: " + posAfter +
+    ", 列表剩余: [" + itemsShown.join("|") + "]", idsAfter === "T0263" && posAfter !== "null" && itemsShown.length === 1);
+
+  /* ── 5c. 点击「清空全部」:列表空态 ── */
+  doc.querySelector(".recent-head .recent-clear").click();
+  await sleep(600);
+  const rec0 = win.eval("Store.getRecent().length");
+  const status = doc.getElementById("list-status").textContent;
+  log("清空后 recent=0: " + rec0 + ", 空态提示: [" + status + "]", rec0 === 0 && status.indexOf("阅读记录") >= 0);
+
+  /* 清理测试键 */
+  win.eval(`
+    localStorage.removeItem("cbeta.recent");
+    Object.keys(localStorage).forEach(k => {
+      if (k.indexOf("cbeta.pos.") === 0) localStorage.removeItem(k);
+    });
+  `);
+  win.eval("App.settings.sync = true");
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

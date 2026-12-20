@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>内置开源字体回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+async function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  for (let i = 0; i < 60 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(1500);
+
+  /* 禁用 sync:本测试写 settings,不碰服务器 */
+  win.eval(`App.settings.sync = false; Store.setSettings(App.settings);`);
+  const fontOrig = win.eval("App.settings.font") || "serif";
+
+  /* ── 1. 内置字体默认注册并出现在字体选项 ── */
+  doc.getElementById("btn-settings").click();
+  await sleep(300);
+  const ids = ["lxgw-kai", "noto-serif-tc", "noto-sans-tc"];
+  ids.forEach(id => {
+    const b = doc.querySelector('#set-font button[data-v="cf:' + id + '"]');
+    log("按钮存在且可见: " + id, !!b && b.offsetWidth > 0);
+  });
+  const listMeta = win.eval(`JSON.stringify(CustomFonts.list.filter(m => m.builtin).map(m => m.id))`);
+  log("CustomFonts.list 含三个内置项(builtin 标记)", listMeta === '["lxgw-kai","noto-serif-tc","noto-sans-tc"]');
+
+  /* ── 2. 管理行:内置条目显示「内置」、无删除按钮 ── */
+  const row = doc.getElementById("custom-font-list");
+  log("管理行显示内置标记", row.textContent.indexOf("霞鶩文楷") >= 0 && row.textContent.indexOf("内置") >= 0);
+  log("内置条目无删除按钮", row.querySelectorAll("button[data-cf]").length === 0);
+
+  /* ── 3. 选用内置字体:cf:<id> + data-font=custom + 行内 --content-font ── */
+  doc.querySelector('#set-font button[data-v="cf:lxgw-kai"]').click();
+  await sleep(300);
+  log("settings.font = cf:lxgw-kai", win.eval("Store").getSettings().font === "cf:lxgw-kai");
+  log("data-font = custom", doc.documentElement.dataset.font === "custom");
+  const cfvar = doc.documentElement.style.getPropertyValue("--content-font");
+  log('--content-font 指向内置族 (' + cfvar + ')', cfvar.indexOf('"CB-LXGW-Kai"') >= 0);
+
+  /* ── 3b. 字体文件真实可加载(woff2 随应用分发、内容合法) ── */
+  const loaded = await win.eval(`CustomFonts.faces["lxgw-kai"].load().then(() => true, (e) => "ERR " + (e.message || e))`);
+  log("霞鶩文楷 woff2 加载成功", loaded === true);
+  const loaded2 = await win.eval(`CustomFonts.faces["noto-serif-tc"].load().then(() => true, (e) => "ERR " + (e.message || e))`);
+  log("思源宋體 woff2 可加载", loaded2 === true);
+  const loaded3 = await win.eval(`CustomFonts.faces["noto-sans-tc"].load().then(() => true, (e) => "ERR " + (e.message || e))`);
+  log("思源黑體 woff2 可加载", loaded3 === true);
+  const glyphOk = await win.eval(`document.fonts.check("16px 'CB-LXGW-Kai'", "如是我聞")`);
+  log("字体已参与渲染(fonts.check)", glyphOk === true);
+
+  /* ── 4. 内置字体不可删除 ── */
+  const before = win.eval(`CustomFonts.list.filter(m => m.builtin).length`);
+  await win.eval(`CustomFonts.remove("lxgw-kai")`);
+  await sleep(200);
+  const after = win.eval(`CustomFonts.list.filter(m => m.builtin).length`);
+  log("remove(内置 id) 不生效", before === 3 && after === 3);
+  log("内置按钮仍在", !!doc.querySelector('#set-font button[data-v="cf:lxgw-kai"]'));
+
+  /* ── 5. 切回预设宋体 ── */
+  doc.querySelector('#set-font button[data-v="serif"]').click();
+  await sleep(300);
+  log("切回宋体生效", doc.documentElement.dataset.font === "serif"
+    && win.eval("Store").getSettings().font === "serif");
+
+  /* 恢复 */
+  win.eval(`App.settings.font = ${JSON.stringify(fontOrig)}; Store.setSettings(App.settings); App.applyContentFont();`);
+  doc.getElementById("settings-close").click();
+  await sleep(200);
+
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

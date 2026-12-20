@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>偈颂着色持久化 + 自定义颜色回归</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function ready() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 200 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  for (let i = 0; i < 60 && !(ifr.contentDocument.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull */
+}
+function reloadApp() {
+  return new Promise(resolve => {
+    const ifr = document.getElementById("app");
+    ifr.addEventListener("load", () => resolve(), { once: true });
+    ifr.src = "../index.html?t=" + Date.now();
+  });
+}
+async function main() {
+  const ifr = document.getElementById("app");
+  await ready();
+  let win = ifr.contentWindow, doc = ifr.contentDocument;
+
+  /* ── 测试 1:偈颂着色设置后立即刷新,不被服务器旧值覆盖 ── */
+  win.eval(`document.querySelector("#set-verse button[data-v='on']").click();`);   /* verseColor=true,push(1.5s)未触发 */
+  await sleep(60);
+  const before = doc.documentElement.dataset.verse;
+  log("设置 on 后 data-verse: " + before, before === "on");
+  await reloadApp();                       /* 模拟刷新 */
+  await ready();
+  win = ifr.contentWindow; doc = ifr.contentDocument;
+  const v1 = doc.documentElement.dataset.verse;
+  const c1 = win.eval("App.settings.verseColor");
+  log("刷新后 data-verse=" + v1 + " verseColor=" + c1 + " → 偈颂着色保持: " + (v1 === "on" && c1 === true),
+    v1 === "on" && c1 === true);
+
+  /* ── 测试 2:偈颂色 + 顶栏自定义(切 custom 主题) ── */
+  win.eval(`document.querySelector("#set-theme button[data-v='custom']").click();`);
+  await sleep(250);
+  win.eval(`
+    var vi = document.getElementById("set-verse-color");
+    vi.value = "#ff3344"; vi.dispatchEvent(new Event("input", {bubbles:true}));
+    vi.dispatchEvent(new Event("change", {bubbles:true}));   /* change 才 saveSettings 持久化 */
+    var ti = document.getElementById("set-topbar");
+    ti.value = "#123456"; ti.dispatchEvent(new Event("input", {bubbles:true}));
+    ti.dispatchEvent(new Event("change", {bubbles:true}));
+  `);
+  await sleep(250);
+  const verseVar = getComputedStyle(doc.documentElement).getPropertyValue("--verse").trim();
+  const topVar = getComputedStyle(doc.documentElement).getPropertyValue("--topbar").trim();
+  const ccVerse = win.eval("App.settings.customColors.verse");
+  log("自定义后 --verse=" + verseVar + " --topbar=" + topVar + " cc.verse=" + ccVerse,
+    verseVar === "#ff3344" && ccVerse === "#ff3344" && /rgba\(18, ?52, ?86/.test(topVar));
+
+  /* 刷新后自定义偈颂色仍保持(custom 主题,applySettings 读 customColors.verse) */
+  await reloadApp();
+  await ready();
+  win = ifr.contentWindow; doc = ifr.contentDocument;
+  const verseVar2 = getComputedStyle(doc.documentElement).getPropertyValue("--verse").trim();
+  log("custom 主题刷新后 --verse=" + verseVar2 + " → 偈颂色保持: " + (verseVar2 === "#ff3344"),
+    verseVar2 === "#ff3344");
+
+  /* ── 测试 3:颜色选择器数量(11 项:5 主色 + 偈颂/顶栏 + 4 衍生色) ── */
+  const n = win.eval(`
+    (function(){
+      const keys = ["accent","bg","text","card","mark","verse","topbar","accentSoft","bgSoft","cardBorder","textSoft"];
+      const id = k => k === "verse" ? "set-verse-color" : "set-" + k.replace(/([A-Z])/g, "-$1").toLowerCase();
+      return keys.filter(k => document.getElementById(id(k))).length;
+    })()`);
+  log("颜色选择器数量 = " + n + "(含偈颂/顶栏/衍生色)", n === 11);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

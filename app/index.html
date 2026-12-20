@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="sepia">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>CBETA 大藏经阅读器</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="js/release.js"></script>
+<script src="js/common_chars.js"></script>
+<script src="js/sync.js"></script>
+</head>
+<body>
+
+<!-- ═══════════ 首页(经书列表) ═══════════ -->
+<header id="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-title">大藏经阅读器</span>
+      <span class="brand-sub" id="release-badge"></span>
+    </div>
+    <div class="topbar-tools">
+      <button id="btn-dict" class="top-tool" title="佛学词典(丁福保《佛學大辭典》)">词典</button>
+      <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+    </div>
+  </div>
+  <div class="search-row">
+    <input id="search-input" type="search" placeholder="搜索经名、作者、章节（支持繁简体，部分+部分匹配）"
+           autocomplete="off" spellcheck="false">
+    <div id="history-panel" class="history-panel" hidden></div>
+  </div>
+  <nav class="tabs" id="home-tabs">
+    <button class="tab active" data-tab="all">全部</button>
+    <button class="tab" data-tab="fav">收藏<span id="fav-count" class="tab-count"></span></button>
+    <button class="tab" data-tab="recent">最近阅读</button>
+    <button class="tab" data-tab="bm">书签<span id="bm-count" class="tab-count"></span></button>
+    <select id="filter-select" class="filter-select" title="按藏别筛选(仅对「全部」生效)">
+      <option value="T">T 大正藏</option>
+      <option value="X">X 卍續藏</option>
+      <option value="B">B 補編</option>
+      <option value="J">J</option>
+      <option value="ZW">ZW 藏外</option>
+      <option value="other">其他</option>
+      <option value="all">全部藏别</option>
+    </select>
+  </nav>
+</header>
+
+<main id="view-home">
+  <div id="book-list"></div>
+  <div id="list-status" class="list-status"></div>
+</main>
+
+<!-- ═══════════ 阅读页 ═══════════ -->
+<main id="view-reader" hidden>
+  <header class="r-top">
+    <div class="r-top-inner">
+      <button id="r-back" class="icon-btn" title="返回列表" aria-label="返回">←</button>
+      <div class="r-title-wrap">
+        <div id="r-title" class="r-title"></div>
+        <div id="r-sub" class="r-sub"></div>
+      </div>
+      <button id="r-toc-btn" class="r-top-tool" title="目录">目录</button>
+      <button id="r-dict-btn" class="r-top-tool" title="佛学词典">词典</button>
+      <select id="r-juan-select" class="r-select r-top-select" title="选择卷"></select>
+      <button id="r-star" class="icon-btn" title="收藏" aria-label="收藏">☆</button>
+      <button id="r-settings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+    </div>
+  </header>
+  <div id="r-content" class="r-content" tabindex="0"></div>
+  <div id="r-loading" class="r-loading" hidden>加载中…</div>
+  <footer class="r-bottom">
+    <div class="r-bottom-inner">
+      <div class="r-nav-row">
+        <div class="r-nav-main">
+          <button id="r-prev" class="r-btn" disabled>上一卷</button>
+          <button id="r-next" class="r-btn" disabled>下一卷</button>
+        </div>
+        <button id="r-fold" class="r-fold" title="收起/展开工具栏" aria-label="收起或展开工具栏">▾</button>
+      </div>
+      <div class="r-tools-row" id="r-tools-row">
+        <button class="tool-btn" id="r-fs-minus" title="减小字号">A−</button>
+        <button class="tool-btn" id="r-fs-plus" title="增大字号">A+</button>
+        <button class="tool-btn" id="r-han" title="繁简切换">简</button>
+        <button class="tool-btn" id="r-pinyin" title="注音">注音</button>
+        <button class="tool-btn" id="r-bm" title="打开书签列表">书签</button>
+        <button class="tool-btn" id="r-hls" title="本书高亮列表">高亮</button>
+      </div>
+    </div>
+  </footer>
+</main>
+
+<!-- ═══════════ 目录抽屉 ═══════════ -->
+<!-- 遮罩为独立元素(抽屉兄弟节点):伪元素 z-index:-1 会盖在抽屉自身背景上,把抽屉一起压暗 -->
+<div id="drawer-mask" class="drawer-mask" hidden></div>
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-head">
+    <span id="drawer-title">目录</span>
+    <button id="drawer-close" class="icon-btn" aria-label="关闭">✕</button>
+  </div>
+  <div id="drawer-list" class="drawer-list"></div>
+</div>
+
+<!-- ═══════════ 设置弹层 ═══════════ -->
+<div id="settings" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <span>设置</span>
+      <button id="settings-close" class="icon-btn" aria-label="关闭">✕</button>
+    </div>
+    <div class="setting-row">
+      <label>主题</label>
+      <div class="seg" id="set-theme">
+        <button data-v="light">浅色</button>
+        <button data-v="sepia">米色</button>
+        <button data-v="forest">绿野</button>
+        <button data-v="ocean">清泉</button>
+        <button data-v="dark">夜间</button>
+        <button data-v="violet">紫夜</button>
+        <button data-v="custom">自定义</button>
+      </div>
+    </div>
+    <div class="setting-row custom-color-row" hidden>
+      <div class="custom-color-grid">
+        <label class="cc-cell">主色 <span id="accent-hex" class="color-hex"></span>
+          <input type="color" id="set-accent" class="color-input" value="#8a5a2b"></label>
+        <label class="cc-cell">背景 <span id="bg-hex" class="color-hex"></span>
+          <input type="color" id="set-bg" class="color-input" value="#f3ead8"></label>
+        <label class="cc-cell">文字 <span id="text-hex" class="color-hex"></span>
+          <input type="color" id="set-text" class="color-input" value="#3b2f23"></label>
+        <label class="cc-cell">卡片 <span id="card-hex" class="color-hex"></span>
+          <input type="color" id="set-card" class="color-input" value="#fbf6ea"></label>
+        <label class="cc-cell">高亮 <span id="mark-hex" class="color-hex"></span>
+          <input type="color" id="set-mark" class="color-input" value="#ffd54a"></label>
+        <label class="cc-cell">偈颂 <span id="verse-hex" class="color-hex"></span>
+          <input type="color" id="set-verse-color" class="color-input" value="#4a5d8f"></label>
+        <label class="cc-cell">顶栏 <span id="topbar-hex" class="color-hex"></span>
+          <input type="color" id="set-topbar" class="color-input" value="#f3ead8"></label>
+        <label class="cc-cell">主色柔 <span id="accentSoft-hex" class="color-hex"></span>
+          <input type="color" id="set-accent-soft" class="color-input"></label>
+        <label class="cc-cell">背景柔 <span id="bgSoft-hex" class="color-hex"></span>
+          <input type="color" id="set-bg-soft" class="color-input"></label>
+        <label class="cc-cell">卡片边框 <span id="cardBorder-hex" class="color-hex"></span>
+          <input type="color" id="set-card-border" class="color-input"></label>
+        <label class="cc-cell">文字柔 <span id="textSoft-hex" class="color-hex"></span>
+          <input type="color" id="set-text-soft" class="color-input"></label>
+      </div>
+      <button id="reset-colors" class="cc-reset" type="button">重设默认</button>
+    </div>
+    <div class="setting-row">
+      <label>文字</label>
+      <div class="seg" id="set-han">
+        <button data-v="繁">繁体</button>
+        <button data-v="简">简体</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <label>字体</label>
+      <div class="seg" id="set-font">
+        <button data-v="serif">宋体</button>
+        <button data-v="sans">黑体</button>
+        <button data-v="kai">楷体</button>
+        <button data-v="fang">仿宋</button>
+        <button id="font-add" title="导入本机字体文件(ttf/otf/woff),Android 上可借此使用楷体等字体">＋自定义</button>
+      </div>
+      <span class="setting-hint" id="font-hint">作用于阅读页正文;不支持的字体在当前设备自动隐藏</span>
+      <span class="setting-hint cf-list" id="custom-font-list" hidden></span>
+      <input type="file" id="font-file" hidden accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2">
+    </div>
+    <div class="setting-row">
+      <label>注音</label>
+      <div class="seg" id="set-pinyin">
+        <button data-v="off">关闭</button>
+        <button data-v="rare">生僻字</button>
+        <button data-v="all">全部</button>
+      </div>
+      <span class="setting-hint">佛经多音字/音译词读音特殊,注音可能存在错误,仅供参考</span>
+    </div>
+    <div class="setting-row">
+      <label>拼音字体</label>
+      <div class="seg" id="set-pinyin-font">
+        <button data-v="sans">无衬线</button>
+        <button data-v="serif">衬线</button>
+        <button data-v="follow">跟随正文</button>
+      </div>
+      <span class="setting-hint">拼音是拉丁字母,用西文字体显示更清晰;「跟随正文」与正文字体一致</span>
+    </div>
+    <div class="setting-row">
+      <label>偈颂着色</label>
+      <div class="seg" id="set-verse">
+        <button data-v="on">开启</button>
+        <button data-v="off">关闭</button>
+      </div>
+      <span class="setting-hint">偈颂/诗偈以独立行显示并着色,更便于阅读</span>
+    </div>
+    <div class="setting-row">
+      <label>跨设备同步</label>
+      <div class="seg" id="set-sync">
+        <button data-v="on">开启</button>
+        <button data-v="off">关闭</button>
+      </div>
+      <span class="setting-hint">收藏/书签/高亮/进度经本机服务器在手机与 PC 间共享</span>
+    </div>
+    <div class="setting-row">
+      <label>字号 <span id="fs-val"></span></label>
+      <input type="range" id="set-fs" min="14" max="34" step="1">
+    </div>
+    <div class="setting-row">
+      <label>行距 <span id="lh-val"></span></label>
+      <input type="range" id="set-lh" min="15" max="30" step="1">
+    </div>
+    <details class="credits">
+      <summary>鸣谢 · 数据来源</summary>
+      <p>本应用的内容与环境均来自以下公益/开源项目,谨此致谢:</p>
+      <ul>
+        <li>经书文本与 EPUB:<a href="https://www.cbeta.org" target="_blank" rel="noopener">CBETA 中华电子佛典协会</a>(cbeta.org)—— 本应用全部经书数据来自 CBETA 大藏经电子版,当前使用版本:<span id="credits-release"></span></li>
+        <li>佛学词典:丁福保《佛学大辞典》(DILA 数字词典 TEI 版,公有领域 / CC BY-SA 2.5)</li>
+        <li>佛典词语读音:<a href="https://github.com/alexamies/buddhist-dictionary" target="_blank" rel="noopener">NTI Buddhist Text Reader 佛经词汇</a>(CC BY-SA 3.0)</li>
+        <li>生僻字读音表:Unihan 数据库(Unicode Consortium)</li>
+        <li>拼音标注:pinyin-pro(MIT);繁简转换:OpenCC(Apache-2.0)</li>
+        <li>EPUB 解包:JSZip(MIT)</li>
+        <li>内置字体:<a href="https://github.com/lxgw/LxgwWenKai" target="_blank" rel="noopener">霞鶩文楷</a>、思源宋體 / 思源黑體(经 <a href="https://github.com/google/fonts" target="_blank" rel="noopener">google/fonts</a> 分发),均依 SIL OFL 1.1 授权</li>
+      </ul>
+    </details>
+  </div>
+</div>
+
+<div id="hl-popover" class="hl-popover" hidden>
+  <button id="hl-add" class="hl-btn">高亮</button>
+  <button id="dict-add" class="hl-btn">词典</button>
+  <button id="hl-del" class="hl-btn danger" hidden>删除</button>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<!-- 佛学词典面板:居中显示(键盘弹出时输入框不被遮挡),按住标题栏可拖动 -->
+<div id="dict-panel" class="modal modal-center" hidden>
+  <div class="modal-card dict-card">
+    <div class="modal-head dict-head" id="dict-head" title="按住拖动面板,双击复位">
+      <span class="dict-grip" aria-hidden="true">⠿</span>
+      <input id="dict-input" type="search" placeholder="在《佛學大辭典》中搜索…"
+             autocomplete="off" spellcheck="false">
+      <button id="dict-close" class="icon-btn" aria-label="关闭">✕</button>
+    </div>
+    <div id="dict-history" class="dict-history" hidden></div>
+    <div id="dict-list" class="dict-list"></div>
+    <div class="dict-foot">丁福保《佛學大辭典》(1922,公有领域) · TEI 版 CC BY-SA 2.5 Taiwan (DILA 佛學術語)</div>
+  </div>
+</div>
+
+<!-- 快速滚动条(长列表) -->
+<div id="scrubber" class="scrubber" hidden>
+  <div id="scrub-thumb" class="scrub-thumb"></div>
+  <div id="scrub-bubble" class="scrub-bubble" hidden></div>
+</div>
+
+<script src="js/vendor/jszip.min.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/convert.js"></script>
+<script src="js/fonts.js"></script>
+<script src="js/custom_fonts.js"></script>
+<script src="js/pinyin.js"></script>
+<script src="js/search.js"></script>
+<script src="js/list.js"></script>
+<script src="js/scrubber.js"></script>
+<script src="js/dict.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
