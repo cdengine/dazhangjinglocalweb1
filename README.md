@@ -2,6 +2,7 @@
 
 本地运行的网页版大藏经阅读器。纯静态前端(无框架、无构建步骤),数据来自本目录下的
 CBETA release(当前 **2026r3**,4919 部,`cbeta_epub_2026r3/`)。一个目录即整套应用,PC / 手机 / 折叠屏自适应。
+Android APP版本（在此基础上的套壳版本，离线可用）https://github.com/cdengine/dazhangjingandroid1
 
 ## 截图
 
