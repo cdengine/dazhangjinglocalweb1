@@ -3,6 +3,21 @@
 本地运行的网页版大藏经阅读器。纯静态前端(无框架、无构建步骤),数据来自本目录下的
 CBETA release(当前 **2026r3**,4919 部,`cbeta_epub_2026r3/`)。一个目录即整套应用,PC / 手机 / 折叠屏自适应。
 
+## 截图
+
+<table>
+<tr>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_102943.jpg" width="280" alt="经书列表"><br><b>经书列表</b><br>全部 / 收藏 / 最近阅读 · 藏别筛选</td>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_103004.jpg" width="280" alt="阅读页 · 注音"><br><b>阅读 · 注音</b><br>全文拼音注音</td>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_103020.jpg" width="280" alt="设置面板"><br><b>设置</b><br>主题 · 繁简 · 注音 · 拼音字体</td>
+</tr>
+<tr>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_103033.jpg" width="280" alt="阅读页 · 简体"><br><b>阅读 · 简体</b><br>繁简切换</td>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_103129.jpg" width="280" alt="佛学词典"><br><b>佛学词典</b><br>丁福保《佛學大辭典》31,366 词条</td>
+<td width="33%" align="center"><img src="docs/Screenshot_20261220_103222.jpg" width="280" alt="设置"><br><b>设置</b><br>宽屏显示，设置</td>
+</tr>
+</table>
+
 ## 功能
 
 - **经书列表**(缺省页面):全部 / 收藏 / 最近阅读 三个标签;**藏别筛选**(默认 T 大正藏,
@@ -11,7 +26,7 @@ CBETA release(当前 **2026r3**,4919 部,`cbeta_epub_2026r3/`)。一个目录即
 - **搜索**:经名、经号、作者、章节名;支持**部分+部分模糊匹配**(如"法华"可搜到"妙法蓮華經");
   自动处理繁简体(输入简体也能搜到繁体经书);**搜索记录**下拉面板,可点击重搜、逐条删除、清空
 - **繁简切换**:阅读时一键切换(OpenCC 转换,含完整词典)
-- **生僻字注音**:关闭 / 生僻字(按语料频率表)/ 全部 三种模式,拼音以注音符号显示
+- **生僻字注音**:关闭 / 生僻字(按语料频率表)/ 全部 三种模式,拼音(带声调)标注于字上方
 - **阅读器**:卷切换、章节目录抽屉、字号/行距调节、6 套主题(浅色/米色/绿野/清泉/暗夜/紫夜)+
   自定义颜色(背景/正文/强调/偈颂/顶栏等 11 项可调)、记忆阅读进度;底部工具栏可折叠
 - **字体**:正文可选宋 / 黑 / 楷 / 仿宋,内置开源字体(霞鶩文楷、思源宋體、思源黑體,SIL OFL),
@@ -82,6 +97,7 @@ Books/
 │   ├── serve.py              零依赖静态服务器(含 /api/sync)
 │   └── dict-src/             构建源数据(词典/Unihan/NTI,仅重建时需要)
 ├── start-server.cmd / .ps1   一键启动(自动清理残留进程)
+├── docs/                     README 截图
 └── cbeta_epub_2026r3/        只读数据(EPUB + filelist)
 ```
 
