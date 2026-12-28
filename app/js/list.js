@@ -38,7 +38,11 @@ const List = {
       App.settings.filter = this.filter;
       App.saveSettings();
       this.shown = 0;
-      this.render();
+      /* 搜索进行中:切换藏别按新范围重跑搜索;否则仅重渲染列表
+         (Search 是顶层 const,不挂在 window 上,须用 typeof 判断) */
+      const q = this.el.input().value.trim();
+      if (q && this.view === "all" && typeof Search !== "undefined") this.runSearch(q);
+      else this.render();
     });
     this.renderFavCount();
     this.switchTab("all");
@@ -61,6 +65,11 @@ const List = {
     }
   },
 
+  /* 藏别显示名(用于搜索空结果提示) */
+  filterLabel() {
+    return ({ T: "大正藏", X: "卍續藏", B: "補編", J: "J", ZW: "藏外", other: "其他" })[this.filter] || "";
+  },
+
   /* ───── 搜索历史 ───── */
   panel: () => document.getElementById("history-panel"),
 
@@ -73,7 +82,20 @@ const List = {
     panel.innerHTML = "";
     const title = document.createElement("div");
     title.className = "history-title";
-    title.textContent = "搜索记录";
+    const tt = document.createElement("span");
+    tt.textContent = "搜索记录";
+    title.appendChild(tt);
+    /* 顶部「清空全部」:打开面板即可见,长列表不必滚到底 */
+    const clearTop = document.createElement("button");
+    clearTop.className = "history-clear-top";
+    clearTop.textContent = "清空全部";
+    clearTop.setAttribute("aria-label", "清空搜索记录");
+    clearTop.addEventListener("click", ev => {
+      ev.stopPropagation();
+      Store.clearHistory();
+      this.hideHistory();
+    });
+    title.appendChild(clearTop);
     panel.appendChild(title);
     hist.forEach(qs => {
       const row = document.createElement("div");
@@ -133,7 +155,6 @@ const List = {
   },
 
   async runSearch(q) {
-    Store.addHistory(q);
     /* 搜索依赖 OpenCC 做查询的繁简变换,首次搜索时加载 */
     if (!window.OpenCC) {
       this.setStatus("正在加载搜索支持…");
@@ -141,9 +162,13 @@ const List = {
     }
     this.setStatus("搜索中…");
     try {
-      const res = await Search.run(q);
+      /* 「全部」标签下按当前藏别限定搜索范围(如选 T 只搜大正藏) */
+      const pred = this.view === "all" ? b => this.passesFilter(b) : null;
+      const res = await Search.run(q, pred);
       this.results = res;
       this.searchShown = 0;
+      /* 有结果才写搜索记录(空结果多为拼一半的中间态);增量前缀在 addHistory 内合并 */
+      if (res.length) Store.addHistory(q);
       this.render();
     } catch (e) {
       console.error(e);
@@ -177,7 +202,10 @@ const List = {
     if (this.results) {
       const items = this.results.slice(this.searchShown, this.searchShown + this.PAGE);
       if (!items.length && this.searchShown === 0) {
-        this.setStatus("没有找到相关经书。可尝试更短的关键词,或改用繁体字。");
+        let msg = "没有找到相关经书。可尝试更短的关键词或拼音(如 yujia)。";
+        if (this.view === "all" && this.filter !== "all")
+          msg += "当前仅搜索「" + this.filterLabel() + "」,可切换藏别或选「全部藏别」。";
+        this.setStatus(msg);
         return;
       }
       this.searchShown += items.length;
@@ -348,7 +376,7 @@ const List = {
     const title = document.createElement("div");
     title.className = "book-title";
     let t = disp(book.title || book.id);
-    if (hit && hit.field === "title") t = hlByQuery(t, hit.q);
+    if (hit && hit.field === "title") t = hlHit(t, hit);
     title.innerHTML = t || "　";
 
     const meta = document.createElement("div");
@@ -357,7 +385,7 @@ const List = {
     if (book.author) m += " · " + disp(book.author);
     if (hit && hit.field === "author") {
       const a = disp(book.author || "");
-      m = book.id + " · " + (book.juan || "?") + " 卷 · " + hlByQuery(a, hit.q);
+      m = book.id + " · " + (book.juan || "?") + " 卷 · " + hlHit(a, hit);
     }
     meta.innerHTML = m;
     main.appendChild(title);
@@ -366,7 +394,7 @@ const List = {
     if (hit && hit.field === "chapter" && hit.ch) {
       const ch = document.createElement("div");
       ch.className = "book-ch";
-      ch.innerHTML = "章节: " + hlByQuery(disp(hit.ch), hit.q);
+      ch.innerHTML = "章节: " + hlHit(disp(hit.ch), hit);
       main.appendChild(ch);
     } else if (book.chapters && book.chapters.length && !hit) {
       const ch = document.createElement("div");
@@ -443,6 +471,13 @@ function hlByQuery(text, q) {
   const nq = disp(q);
   const p = text.indexOf(nq);
   return p >= 0 ? hlWrap(text, p, nq.length) : esc(text);
+}
+
+/* 命中高亮统一入口:拼音命中(py)按字符下标高亮,普通命中按查询串定位。
+   繁简转换按字 1:1,拼音返回的下标(disp 前的原文)在显示文本中仍有效。 */
+function hlHit(text, hit) {
+  if (hit.py) return hlWrap(text, hit.pos, hit.len);
+  return hlByQuery(text, hit.q);
 }
 
 function esc(s) {

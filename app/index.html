@@ -25,7 +25,7 @@
     </div>
   </div>
   <div class="search-row">
-    <input id="search-input" type="search" placeholder="搜索经名、作者、章节（支持繁简体，部分+部分匹配）"
+    <input id="search-input" type="search" placeholder="搜索经名、作者、章节（支持繁简体、拼音如 yujia）"
            autocomplete="off" spellcheck="false">
     <div id="history-panel" class="history-panel" hidden></div>
   </div>
@@ -34,7 +34,7 @@
     <button class="tab" data-tab="fav">收藏<span id="fav-count" class="tab-count"></span></button>
     <button class="tab" data-tab="recent">最近阅读</button>
     <button class="tab" data-tab="bm">书签<span id="bm-count" class="tab-count"></span></button>
-    <select id="filter-select" class="filter-select" title="按藏别筛选(仅对「全部」生效)">
+    <select id="filter-select" class="filter-select" title="按藏别筛选(影响「全部」列表与搜索范围)">
       <option value="T">T 大正藏</option>
       <option value="X">X 卍續藏</option>
       <option value="B">B 補編</option>
@@ -184,6 +184,22 @@
         <button data-v="follow">跟随正文</button>
       </div>
       <span class="setting-hint">拼音是拉丁字母,用西文字体显示更清晰;「跟随正文」与正文字体一致</span>
+    </div>
+    <div class="setting-row">
+      <label>拼音搜索</label>
+      <div class="seg" id="set-py-search">
+        <button data-v="on">开启</button>
+        <button data-v="off">关闭</button>
+      </div>
+      <span class="setting-hint">搜索框直接输入拼音(如 yujia)匹配经名/作者;关闭后字母仅按经号匹配</span>
+    </div>
+    <div class="setting-row">
+      <label>模糊拼音</label>
+      <div class="seg" id="set-py-fuzzy">
+        <button data-v="on">开启</button>
+        <button data-v="off">关闭</button>
+      </div>
+      <span class="setting-hint">不分平翘舌(zh/z、sh/s)与前后鼻音(n/ng),并允许未输完(yuj→瑜伽);精确命中仍排最前,关闭后仅按完整拼音精确匹配</span>
     </div>
     <div class="setting-row">
       <label>偈颂着色</label>

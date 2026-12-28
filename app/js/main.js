@@ -279,6 +279,23 @@ const App = {
         this.renderSettings();
       });
     });
+    /* 拼音搜索 / 模糊拼音开关(布尔值;模糊同时管「未输完也能匹配」) */
+    document.querySelectorAll("#set-py-search button").forEach(b => {
+      b.addEventListener("click", () => {
+        this.settings.pySearch = b.dataset.v === "on";
+        this.saveSettings();
+        this.renderSettings();
+        this.refreshSearch();
+      });
+    });
+    document.querySelectorAll("#set-py-fuzzy button").forEach(b => {
+      b.addEventListener("click", () => {
+        this.settings.pyFuzzy = b.dataset.v === "on";
+        this.saveSettings();
+        this.renderSettings();
+        this.refreshSearch();
+      });
+    });
     /* 同步开关(布尔值,特殊处理) */
     document.querySelectorAll("#set-sync button").forEach(b => {
       b.addEventListener("click", () => {
@@ -308,6 +325,13 @@ const App = {
     lh.addEventListener("change", () => this.saveSettings());
   },
 
+  /* 拼音/模糊开关变化后:首页搜索框有词则立即按新设置重跑结果 */
+  refreshSearch() {
+    if (typeof List === "undefined" || !List.initialized) return;
+    const inp = document.getElementById("search-input");
+    if (inp && inp.value.trim() && List.view === "all") List.runSearch(inp.value.trim());
+  },
+
   /* 首次进入自定义主题:以 sepia 默认色初始化,保证选择器有值、页面立即配色 */
   initCustomColors() {
     this.settings.customColors = {
@@ -331,6 +355,8 @@ const App = {
     set("set-pinyin-font", s.pinyinFont || "sans");
     set("set-pinyin", s.pinyin);
     set("set-verse", s.verseColor === false ? "off" : "on");
+    set("set-py-search", s.pySearch === false ? "off" : "on");
+    set("set-py-fuzzy", s.pyFuzzy === false ? "off" : "on");
     set("set-sync", s.sync !== false ? "on" : "off");
     document.getElementById("set-fs").value = s.fs;
     document.getElementById("set-lh").value = s.lh;

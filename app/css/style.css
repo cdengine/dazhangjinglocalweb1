@@ -154,8 +154,14 @@ button { font-family: inherit; }
   z-index: 40; overflow: hidden;
 }
 .history-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 8px 14px 4px; font-size: 12px; color: var(--text-soft);
 }
+.history-clear-top {
+  border: none; background: none; cursor: pointer;
+  color: var(--text-soft); font-size: 12px; padding: 3px 8px; border-radius: 6px;
+}
+.history-clear-top:hover { color: #c0392b; background: var(--bg-soft); }
 .history-item {
   display: flex; align-items: center; gap: 8px;
   padding: 9px 10px 9px 14px; cursor: pointer;

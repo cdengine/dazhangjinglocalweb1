@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>搜索藏别限定 + 拼音搜索 回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 300 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 120 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull */
+
+  /* 禁用 sync + 清测试键,不碰服务器 */
+  win.eval(`
+    App.settings.sync = false; Store.setSettings(App.settings);
+    localStorage.removeItem("cbeta.history");
+  `);
+  /* 索引确保就绪 */
+  await win.eval("Search.ensureIndex().then(n=>n.length)");
+
+  const ev = qs => win.eval(qs);
+  const idsOf = res => res.map(r => r.book.id);
+
+  /* ── 1. 搜索按当前藏别限定(Search.run pred) ── */
+  win.eval("List.filter = 'T'");
+  const [all1, t1] = await Promise.all([
+    ev("Search.run('金剛')"),
+    ev("Search.run('金剛', b => List.passesFilter(b))"),
+  ]);
+  const t1All = idsOf(t1).every(id => /^T\d/.test(id));
+  const allHasNonT = idsOf(all1).some(id => !/^T\d/.test(id));
+  log("filter=T: 「金剛」搜索仅返回大正藏(" + idsOf(t1).length + "/" + idsOf(all1).length + ")", t1All && allHasNonT && idsOf(t1).length < idsOf(all1).length);
+
+  win.eval("List.filter = 'X'");
+  const x1 = await ev("Search.run('金剛', b => List.passesFilter(b))");
+  log("filter=X: 「金剛」搜索仅返回卍續藏(" + idsOf(x1).length + ")", idsOf(x1).length > 0 && idsOf(x1).every(id => /^X\d/.test(id)));
+
+  win.eval("List.filter = 'all'");
+  const a1 = await ev("Search.run('金剛', b => List.passesFilter(b))");
+  log("filter=all: 范围与不限定一致(" + idsOf(a1).length + ")", idsOf(a1).length === idsOf(all1).length);
+
+  /* ── 2. UI 路径:runSearch 走「全部」标签藏别限定 ── */
+  win.eval("List.view = 'all'; List.filter = 'T'");
+  const inp = doc.getElementById("search-input");
+  inp.value = "般若";
+  await ev("List.runSearch('般若')");
+  await sleep(300);
+  const metaIds = Array.from(doc.querySelectorAll(".book-item .book-meta")).map(m => m.textContent.split(" · ")[0]);
+  const badIds = metaIds.filter(id => !/^T\d/.test(id));
+  log("UI 搜索「般若」顶栏 T 时结果均为 T 书(" + metaIds.length + ")", metaIds.length > 0 && badIds.length === 0);
+  if (badIds.length) log("  非 T 书号: " + badIds.slice(0, 5).join(","), true);
+  const withFilter = win.eval("List.results.length");
+
+  /* ── 3. 搜索中切换藏别 → 按新范围重跑(真实路径:输入框有词) ── */
+  doc.getElementById("filter-select").value = "X";
+  doc.getElementById("filter-select").dispatchEvent(new win.Event("change"));
+  for (let i = 0; i < 80 && !(win.eval("List.results") && win.eval("List.results.some(r => /^X\\d/.test(r.book.id))")); i++) await sleep(250);
+  const xs = win.eval("JSON.stringify(List.results.map(r => r.book.id))");
+  const xids = JSON.parse(xs);
+  log("切换藏别到 X 后搜索自动重跑(" + xids.length + ")", xids.length > 0 && xids.every(id => /^X\d/.test(id)));
+
+  /* ── 4. 拼音搜索:同音书名 ── */
+  win.eval("List.filter = 'all'");
+  const yujia = await ev("Search.run('yujia')");
+  const yjHit = yujia[0];
+  log("拼音 yujia 命中瑜伽*:" + (yjHit ? yjHit.book.title + " score=" + yjHit.score : "无"),
+    !!yjHit && yjHit.book.title.indexOf("瑜伽") >= 0 && yjHit.hit.py === true && yjHit.hit.field === "title");
+  const yjSpan = yjHit ? Array.from(yjHit.book.title).slice(yjHit.hit.pos, yjHit.hit.pos + yjHit.hit.len).join("") : "";
+  log("拼音命中片段为被匹配的汉字: [" + yjSpan + "]", yjSpan === "瑜伽");
+
+  const jingang = await ev("Search.run('jingang')");
+  log("拼音 jingang 命中金剛*(" + jingang.length + ")", jingang.length > 0 && jingang.some(r => r.book.title.indexOf("金剛") >= 0));
+
+  /* 多音字:般若 读 bō rě(佛经),拼音表含 bo/re 与 ban/ruo 全部读音 */
+  const bore = await ev("Search.run('bore')");
+  const banruo = await ev("Search.run('banruo')");
+  log("多音拼音 bore/banruo 均命中般若*:(" + bore.length + "/" + banruo.length + ")",
+    bore.some(r => r.book.title.indexOf("般若") >= 0) && banruo.some(r => r.book.title.indexOf("般若") >= 0));
+
+  /* 作者拼音 */
+  const xuanzang = await ev("Search.run('xuanzang')");
+  log("作者拼音 xuanzang 命中玄奘(" + xuanzang.length + ")",
+    xuanzang.length > 0 && xuanzang.some(r => r.hit.field === "author" && r.book.author.indexOf("玄奘") >= 0));
+
+  /* 大小写/空格混合输入 */
+  const mixed = await ev("Search.run('YU jia')");
+  log("大写+空格 YU jia 同 yujia", mixed.length > 0 && mixed[0].book.title.indexOf("瑜伽") >= 0);
+
+  /* ── 4b. 未完全输入(末尾半命中):yuj / yuji → 瑜伽 ── */
+  const yuj = await ev("Search.run('yuj')");
+  const yuji = await ev("Search.run('yuji')");
+  log("半输入 yuj 命中瑜伽*(首条:" + (yuj[0] ? yuj[0].book.title + " score=" + yuj[0].score : "无") + ")",
+    yuj.length > 0 && yuj.some(r => r.book.title.indexOf("瑜伽") >= 0 && r.hit.partial === true && r.hit.field === "title"));
+  log("半输入 yuji 命中瑜伽*(" + yuji.length + ")",
+    yuji.length > 0 && yuji.some(r => r.book.title.indexOf("瑜伽") >= 0 && r.hit.partial === true));
+  /* 半命中片段仍高亮被匹配汉字(瑜伽 2 字) */
+  const yujR = yuj.filter(r => r.book.title.indexOf("瑜伽") >= 0)[0];
+  const yujSpan = yujR ? Array.from(yujR.book.title).slice(yujR.hit.pos, yujR.hit.pos + yujR.hit.len).join("") : "";
+  log("半输入命中片段高亮汉字: [" + yujSpan + "]", yujSpan === "瑜伽");
+  /* 完整音节命中优先:同一书名完整输入的分应高于半命中档 */
+  log("完整命中优先于半输入(" + (yujia.length ? yujia[0].score : "-") + " vs " + (yuj.length ? yuj[0].score : "-") + ")",
+    (yujia.length ? yujia[0].score : 0) > (yuj.length ? yuj[0].score : 0));
+  /* 半输入不越界乱匹配:不存在的音节前缀串应空 */
+  const yujz = await ev("Search.run('yujz')");
+  log("yujz(瑜+j?z)不匹配瑜伽", !yujz.some(r => r.book.id === yujR.book.id));
+  /* 半输入同样受藏别限定 */
+  win.eval("List.filter = 'X'");
+  const yujX = await ev("Search.run('yuj', b => List.passesFilter(b))");
+  log("半输入限定 X 藏(" + idsOf(yujX).length + ")", idsOf(yujX).every(id => /^X\d/.test(id)));
+  win.eval("List.filter = 'all'");
+
+  /* ── 4c. 模糊拼音:不分平翘舌(zh/z、ch/c、sh/s)与前后鼻音(n/ng) ── */
+  const si = await ev("Search.run('si')");
+  const siExact = si.filter(r => !r.hit.fuzzy);
+  const siFuzzy = si.filter(r => r.hit.fuzzy === true);
+  const siExOk = siExact.some(r => r.hit.field === "title" && "思私斯".indexOf(r.book.title[r.hit.pos]) >= 0);
+  const siFzOk = siFuzzy.some(r => r.hit.field === "title" && "師詩施獅時".indexOf(r.book.title[r.hit.pos]) >= 0);
+  log("si 同时命中精确与模糊(精确 " + siExact.length + " / 模糊 " + siFuzzy.length + ")", siExOk && siFzOk);
+  /* 同书精确优先:思* 书应以精确身份出现而非 fuzzy */
+  const siFuzzyOnExactBook = siFuzzy.some(r => "思私斯".indexOf(r.book.title[r.hit.pos]) >= 0);
+  log("同一本书有精确命中时不标 fuzzy: " + siFuzzyOnExactBook, siFuzzyOnExactBook === false);
+  /* 反向对称:输入 shi 也应模糊命中 思 */
+  const shi = await ev("Search.run('shi')");
+  log("shi 反向模糊命中思*(" + shi.filter(r => r.hit.fuzzy).length + ")",
+    shi.some(r => r.book.title.indexOf("思") >= 0 && r.hit.fuzzy === true));
+  /* 前后鼻音:can 模糊命中 禪(chán) */
+  const can = await ev("Search.run('can')");
+  log("can 模糊命中禪*(" + can.length + ")",
+    can.some(r => r.book.title.indexOf("禪") >= 0 && r.hit.fuzzy === true));
+  /* 精确命中仍排最前:si 结果首条应为精确 */
+  log("si 首条为精确命中(score=" + (si[0] ? si[0].score : "-") + ")", si.length > 0 && si[0].hit.fuzzy !== true);
+
+  /* 拼音也受藏别限定 */
+  win.eval("List.filter = 'X'");
+  const yjX = await ev("Search.run('yujia', b => List.passesFilter(b))");
+  log("拼音搜索限定 X 藏(" + idsOf(yjX).length + ")", idsOf(yjX).every(id => /^X\d/.test(id)));
+  win.eval("List.filter = 'T'");
+
+  /* 经号搜索不受拼音模式干扰(含数字) */
+  const byid = await ev("Search.run('T0001')");
+  log("经号 T0001 精确命中不受影响", byid.length > 0 && byid[0].book.id === "T0001");
+
+  /* 短字母(1 位)/无匹配字母串 → 不报错 */
+  const shortQ = await ev("Search.run('a')");
+  const noneQ = await ev("Search.run('qqxvzz')");
+  log("单字母/无匹配字母串返回空不报错", Array.isArray(shortQ) && Array.isArray(noneQ));
+
+  /* ── 5. UI 拼音搜索 + 汉字高亮 ── */
+  win.eval("List.view = 'all'; List.filter = 'all'");
+  await ev("List.runSearch('yujia')");
+  await sleep(300);
+  const firstTitle = doc.querySelector(".book-item .book-title");
+  const mk = firstTitle ? firstTitle.querySelector("mark") : null;
+  log("UI 拼音搜索结果首条 <mark> 高亮汉字: [" + (mk ? mk.textContent : "") + "]",
+    !!mk && /[一-鿿]/.test(mk.textContent));
+
+  /* 空结果提示含藏别切换建议 */
+  win.eval("List.filter = 'T'");
+  await ev("List.runSearch('qqxvzz')");
+  await sleep(200);
+  const status = doc.getElementById("list-status").textContent;
+  log("空结果提示含藏别提示: [" + status + "]",
+    status.indexOf("没有找到") >= 0 && status.indexOf("大正藏") >= 0);
+
+  /* ── 6. 搜索记录:增量前缀合并 + 空结果不记录 ── */
+  win.eval(`
+    List.view = 'all'; List.filter = 'all';
+    localStorage.removeItem("cbeta.history");
+  `);
+  await ev("List.runSearch('金')");
+  await ev("List.runSearch('金剛')");
+  await ev("List.runSearch('金剛經')");
+  let hist = win.eval('JSON.stringify(Store.getHistory())');
+  log("逐字输入 金→金剛→金剛經 收敛为一条: " + hist, hist === '["金剛經"]');
+  await ev("List.runSearch('qqxvzz')");   /* 无结果 */
+  hist = win.eval('JSON.stringify(Store.getHistory())');
+  log("空结果不进记录: " + hist, hist === '["金剛經"]');
+  await ev("List.runSearch('般若')");
+  hist = win.eval('JSON.stringify(Store.getHistory())');
+  log("正常新词正常追加: " + hist, hist === '["般若","金剛經"]');
+
+  /* 历史面板顶部「清空全部」 */
+  const inp2 = doc.getElementById("search-input");
+  inp2.value = "";
+  inp2.dispatchEvent(new win.Event("focus"));
+  await sleep(200);
+  const panel = doc.getElementById("history-panel");
+  const clearTop = panel.querySelector(".history-clear-top");
+  const topVisible = !!clearTop && !panel.hidden;
+  if (clearTop) clearTop.click();
+  await sleep(200);
+  hist = win.eval('JSON.stringify(Store.getHistory())');
+  log("历史面板顶部「清空全部」可见并可一键清空(可见:" + topVisible + " 清空后:" + hist + ")",
+    topVisible && hist === "[]" && panel.hidden === true);
+
+  /* ── 7. 拼音搜索 / 模糊拼音 开关 ── */
+  win.eval("App.settings.pyFuzzy = false; Store.setSettings(App.settings);");
+  const siNoFz = await ev("Search.run('si')");
+  log("模糊关: si 仅精确命中(" + siNoFz.length + ")",
+    siNoFz.length > 0 && siNoFz.every(r => r.hit.fuzzy !== true && r.hit.partial !== true));
+  const yujNoFz = await ev("Search.run('yuj')");
+  log("模糊关: yuj 不再半命中(" + yujNoFz.length + ")", yujNoFz.every(r => r.hit.partial !== true));
+  win.eval("App.settings.pyFuzzy = true; Store.setSettings(App.settings);");
+  const siFz = await ev("Search.run('si')");
+  log("模糊恢复: si 重新出现模糊命中(" + siFz.filter(r => r.hit.fuzzy === true).length + ")",
+    siFz.some(r => r.hit.fuzzy === true));
+
+  win.eval("App.settings.pySearch = false; Store.setSettings(App.settings);");
+  const offPy = await ev("Search.run('yujia')");
+  log("拼音关: yujia 无结果(" + offPy.length + ")", offPy.length === 0);
+  const offId = await ev("Search.run('T0001')");
+  log("拼音关: 经号搜索不受影响", offId.length > 0 && offId[0].book.id === "T0001");
+
+  /* 开关切换时当前搜索即时重跑(refreshSearch) */
+  win.eval("App.settings.pySearch = true; Store.setSettings(App.settings);");
+  win.eval("document.getElementById('search-input').value = 'yujia';");
+  await ev("List.runSearch('yujia')");
+  const rfBefore = win.eval("List.results.length");
+  win.eval("App.settings.pySearch = false; Store.setSettings(App.settings); App.refreshSearch();");
+  for (let i = 0; i < 40 && win.eval("List.results.length") > 0; i++) await sleep(250);
+  const rfAfter = win.eval("List.results.length");
+  log("关闭拼音后当前搜索即时重跑(" + rfBefore + "→" + rfAfter + ")", rfBefore > 0 && rfAfter === 0);
+  win.eval(`
+    App.settings.pySearch = true; Store.setSettings(App.settings);
+    document.getElementById("search-input").value = "";
+  `);
+
+  /* 清理 */
+  win.eval(`
+    localStorage.removeItem("cbeta.history");
+    App.settings.filter = "T"; Store.setSettings(App.settings);
+  `);
+  log("错误: " + (errs.length ? errs.join(" | ") : "无"), errs.length === 0);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>

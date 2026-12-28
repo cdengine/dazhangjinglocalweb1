@@ -100,7 +100,8 @@ const BUDDHIST_PINYIN = {
   "重慶": "chóng qìng",
 };
 
-function ensurePinyin() {
+/* 仅加载 pinyin-pro 脚本并注册佛典读音覆盖(不加载读音表/词表,供拼音搜索用) */
+function loadPinyinPro() {
   if (!_ppProm) {
     _ppProm = loadScript("js/vendor/pinyin-pro.js")
       .then(() => {
@@ -108,10 +109,13 @@ function ensurePinyin() {
           try { window.pinyinPro.customPinyin(BUDDHIST_PINYIN); } catch (e) {}
         }
       })
-      .then(() => Promise.all([loadRarePinyin(), loadBuddhistTerms()]))
       .catch(err => { _ppProm = null; throw err; });
   }
   return _ppProm;
+}
+
+function ensurePinyin() {
+  return loadPinyinPro().then(() => Promise.all([loadRarePinyin(), loadBuddhistTerms()]));
 }
 
 /* 佛经生僻字读音表(tools/build_pinyin.py 生成):Unihan + CBETA gaiji + 手工语境表。

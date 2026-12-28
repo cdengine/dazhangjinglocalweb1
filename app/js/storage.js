@@ -17,14 +17,19 @@ const Store = {
      font: 正文字体 serif(宋体,缺省)/sans(黑体)/kai(楷体)/fang(仿宋)
      pinyinFont: 拼音字体 sans(西文无衬线,缺省)/serif(西文衬线)/follow(跟随正文) */
   getSettings() {
-    return this.get("settings", { han: "繁", font: "serif", pinyinFont: "sans", pinyin: "off", theme: "sepia", fs: 20, lh: 19, filter: "T", verseColor: true, customColors: null });
+    return this.get("settings", { han: "繁", font: "serif", pinyinFont: "sans", pinyin: "off", theme: "sepia", fs: 20, lh: 19, filter: "T", verseColor: true, pySearch: true, pyFuzzy: true, customColors: null });
   },
   setSettings(s) { this.set("settings", s); },
 
-  /* 搜索历史(最近在前,去重,上限 20) */
+  /* 搜索历史(最近在前,去重,上限 20)。
+     增量输入收敛:若最新一条是新查询的「真前缀」(yu→yuj→yuji→yujia 逐字停顿),
+     用新词替换旧条,只留最终词;是否记录由调用方按「搜到结果」决定(list.js runSearch),
+     空结果多半是拼一半的中间态,不记录。 */
   getHistory() { return this.get("history", []); },
   addHistory(q) {
-    const arr = this.getHistory().filter(x => x !== q);
+    if (!q) return;
+    let arr = this.getHistory().filter(x => x !== q);
+    if (arr.length && arr[0] && q.startsWith(arr[0])) arr.shift();
     arr.unshift(q);
     this.set("history", arr.slice(0, 20));
   },
