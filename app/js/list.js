@@ -184,12 +184,37 @@ const List = {
     if (bmEl) bmEl.textContent = bm ? bm : "";
   },
 
-  /* 整体重渲染(返回首页 / 同步拉取后) */
-  refresh() {
-    this.shown = 0;
-    this.searchShown = 0;
-    this.render();
+  /* 整体重渲染(返回首页 / 同步拉取后)。
+     keepPos:从阅读页返回时消费 saveScroll 存的位置——先补齐分页游标再渲染,
+     渲染完成后恢复窗口滚动(阅读页期间 window 滚动已丢失,回来必须还原)。
+     注意:render() 的分页是「换页」语义(清空后 slice(shown, shown+PAGE)),
+     shown 是已加载总数;恢复须把游标拨回当前页起点,渲染的才是离开时那一页。 */
+  refresh(opts) {
+    const saved = opts && opts.keepPos ? this.savedPos : null;
+    this.savedPos = null;
+    const pageStart = n => (n > 0 ? Math.floor((n - 1) / this.PAGE) * this.PAGE : 0);
+    if (saved && saved.view === this.view) {
+      this.shown = pageStart(saved.shown);
+      this.searchShown = pageStart(saved.searchShown);
+      this.render();
+      window.scrollTo(0, saved.y);
+    } else {
+      this.shown = 0;
+      this.searchShown = 0;
+      this.render();
+    }
   },
+
+  /* 进入阅读页前记录列表状态(会话级内存变量,刷新页面即失效,不持久化) */
+  saveScroll() {
+    this.savedPos = {
+      y: window.scrollY || window.pageYOffset || 0,
+      shown: this.shown,          /* 已加载总数(换页式分页),恢复时换算回当前页 */
+      searchShown: this.searchShown,
+      view: this.view,            /* 标签变了(如书签跳书)则不恢复 */
+    };
+  },
+  savedPos: null,
 
   render() {
     this.renderFavCount();

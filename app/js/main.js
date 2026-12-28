@@ -81,6 +81,8 @@ const App = {
     const topbar = document.getElementById("topbar");
     if (m) {
       const id = decodeURIComponent(m[1]);
+      /* 从首页进阅读页:记录列表滚动/分页位置,返回时还原(阅读页→阅读页不记录) */
+      if (!document.getElementById("view-home").hidden) List.saveScroll();
       document.getElementById("view-home").hidden = true;
       const vr = document.getElementById("view-reader");
       vr.hidden = false;
@@ -94,8 +96,8 @@ const App = {
       document.getElementById("view-home").hidden = false;
       topbar.hidden = false;
       document.title = "大藏经阅读器";
-      /* 返回首页时刷新列表(书签/收藏计数可能已变化) */
-      List.refresh();
+      /* 返回首页时刷新列表(书签/收藏计数可能变化);有存档则同时还原离开时的位置 */
+      List.refresh({ keepPos: true });
     }
   },
 

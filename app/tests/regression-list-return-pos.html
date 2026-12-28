@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>列表位置记忆(进阅读页→返回) 回归测试</title>
+<style>body{font-family:monospace;background:#111;color:#ddd;padding:16px}#results{white-space:pre-wrap}iframe{width:100%;height:560px;border:1px solid #444}</style>
+</head>
+<body>
+<pre id="results">运行中…</pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const out = [];
+function log(t, ok) { out.push((ok ? "[OK] " : "[FAIL] ") + t); document.getElementById("results").textContent = out.join("\n"); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const ifr = document.getElementById("app");
+  for (let i = 0; i < 300 && !(ifr.contentDocument && ifr.contentDocument.body && ifr.contentDocument.scripts.length >= 10); i++) await sleep(100);
+  const win = ifr.contentWindow, doc = ifr.contentDocument;
+  const errs = [];
+  win.addEventListener("error", e => errs.push("onerror: " + e.message));
+  const origErr = win.console.error;
+  win.console.error = (...a) => { errs.push("console.error: " + a.map(x => (x && x.message) || String(x)).join(" ")); origErr.apply(win.console, a); };
+  for (let i = 0; i < 120 && !(doc.querySelectorAll(".book-item").length); i++) await sleep(250);
+  await sleep(2500);   /* 等首轮 Sync.pull */
+  win.eval('App.settings.sync = false; Store.setSettings(App.settings);');
+
+  const items = () => doc.querySelectorAll(".book-item").length;
+  const onHome = () => !doc.getElementById("view-home").hidden && locationOf() === "#/";
+  const onReader = () => !doc.getElementById("view-reader").hidden;
+  const locationOf = () => win.location.hash || "";
+  async function gotoReader() {
+    for (let i = 0; i < 80 && !onReader(); i++) await sleep(100);
+    await sleep(600);   /* epub 解包渲染 */
+    return onReader();
+  }
+  async function goBack() {
+    doc.getElementById("r-back").click();
+    for (let i = 0; i < 80 && !onHome(); i++) await sleep(100);
+    await sleep(300);
+  }
+
+  /* ── A. 全量浏览(默认 T 藏,不分页):滚动位置恢复 ── */
+  win.scrollTo(0, 12000);
+  await sleep(100);
+  const y0 = win.scrollY;
+  log("A 前置:列表已滚动到 " + y0, y0 > 5000);
+  doc.querySelector(".book-item").click();
+  log("A 进入阅读页", await gotoReader());
+  const sp = win.eval("JSON.stringify(List.savedPos)");
+  log("A saveScroll 已记录(y=" + y0 + ", view=all): " + sp,
+    win.eval("!!List.savedPos && List.savedPos.y === " + y0 + " && List.savedPos.view === 'all'"));
+  await goBack();
+  const y1 = win.scrollY;
+  log("A 返回后滚动位置恢复(" + y0 + "→" + y1 + ")", Math.abs(y1 - y0) <= 5 && win.eval("List.savedPos === null"));
+
+  /* ── B. 分页浏览(全部藏别 + 加载更多,「换页」式分页):恢复离开时那一页 + 位置 ── */
+  const firstBook = () => {
+    const m = doc.querySelector(".book-item .book-meta");
+    return m ? m.textContent.split(" · ")[0] : "";
+  };
+  const sel = doc.getElementById("filter-select");
+  sel.value = "all";
+  sel.dispatchEvent(new win.Event("change"));
+  for (let i = 0; i < 80 && items() < 60; i++) await sleep(150);
+  const p1First = firstBook();
+  doc.getElementById("load-more").click();
+  for (let i = 0; i < 40 && firstBook() === p1First; i++) await sleep(150);
+  const p2First = firstBook();
+  log("B 前置:换页式分页,第2页首书 " + p1First + "→" + p2First, items() === 60 && !!p2First && p1First !== p2First);
+  win.scrollTo(0, 4000);
+  await sleep(100);
+  const yA = win.scrollY;
+  doc.querySelector(".book-item").click();
+  log("B 进入阅读页", await gotoReader());
+  win.history.back();   /* 浏览器返回键同样恢复 */
+  for (let i = 0; i < 80 && !onHome(); i++) await sleep(100);
+  await sleep(300);
+  const yB = win.scrollY, r2First = firstBook();
+  log("B 返回后仍停在第2页(" + r2First + "=" + p2First + ")且位置恢复(" + yA + "→" + yB + ")",
+    items() === 60 && r2First === p2First && Math.abs(yB - yA) <= 5);
+
+  /* ── C. 搜索结果列表:结果与滚动位置保持 ── */
+  await win.eval("List.runSearch('心經')");
+  await sleep(200);
+  const nC = items();
+  win.scrollTo(0, 3000);
+  await sleep(100);
+  const yC = win.scrollY;
+  doc.querySelector(".book-item").click();
+  log("C 从搜索结果进入阅读页", await gotoReader());
+  await goBack();
+  const yD = win.scrollY, stillResults = win.eval("!!List.results");
+  log("C 返回后仍为搜索结果(" + items() + "/" + nC + " 条)且位置恢复(" + yC + "→" + yD + ")",
+    stillResults && items() === nC && Math.abs(yD - yC) <= 5);
+
+  /* ── D. 无存档的普通刷新(refresh 无参)仍按原逻辑回到第 1 页 ── */
+  await win.eval("List.results = null; List.filter = 'all'; List.view = 'all';");
+  await win.eval("List.refresh()");
+  for (let i = 0; i < 40 && items() < 60; i++) await sleep(150);
+  const d1First = firstBook();
+  doc.getElementById("load-more").click();
+  for (let i = 0; i < 40 && firstBook() === d1First; i++) await sleep(150);
+  const d2First = firstBook();
+  await win.eval("List.refresh()");
+  await sleep(300);
+  const d3First = firstBook();
+  log("D 普通 refresh(同步拉取/切标签)不恢复、回到第1页(" + d2First + "→" + d3First + ")",
+    d1First !== d2First && d3First === d1First);
+
+  /* ── 收尾 ── */
+  const sel2 = doc.getElementById("filter-select");
+  sel2.value = "T";
+  sel2.dispatchEvent(new win.Event("change"));
+  await sleep(400);
+  if (errs.length) log("控制台错误: " + errs.join(" | "), false);
+  else log("无控制台错误", true);
+  log("═══ 完成 ═══", true);
+}
+main();
+</script>
+</body>
+</html>
